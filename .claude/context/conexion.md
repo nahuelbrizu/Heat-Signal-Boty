@@ -1,6 +1,28 @@
 # Conexión: cómo entrar al panel, a FreqUI y a la VM
 
-> Actualizado 2026-10-19. **Acá no van claves ni contraseñas.** Se consultan con los comandos de abajo.
+> Actualizado 2026-12-07 (Mac). Lo de GCP y la PC quedó como histórico más abajo. **Acá no van claves ni contraseñas.** Se consultan con los comandos de abajo.
+
+## Ahora: Mac + VM Lima `heatsignal` (desde 2026-12-07)
+Detalle de la migración en `migracion-mac.md`.
+
+| Qué | Dónde |
+|---|---|
+| Panel | http://127.0.0.1:18001 (desde la Mac; Lima reenvía el puerto de la VM) |
+| FreqUI Donchian | http://127.0.0.1:18081 |
+| Freqtrade de hipótesis | http://127.0.0.1:18082 |
+| Demo de Bybit | http://127.0.0.1:8083 |
+
+- Sin túnel ni puertos públicos: todo escucha en `127.0.0.1` de la VM y Lima lo reenvía a `127.0.0.1` de la Mac.
+- Entrar a la VM: `limactl shell heatsignal` (código en `~/criptoBoty/heatsignal`). Un comando suelto desde la Mac:
+  `limactl shell heatsignal -- systemctl --user list-units 'heatsignal-*'`.
+- Estado de la VM: `limactl list`. Arranca sola al iniciar sesión en la Mac; a mano: `limactl start heatsignal`.
+- Logs: `journalctl --user -u heatsignal-<servicio> -n 50 --no-pager` (dentro de la VM).
+- Git: `origin` por SSH con la clave `~/.ssh/id_ed25519` de la VM (`heatsignal-vm-mac`, cargada en GitHub).
+- Secretos: `~/heatsignal/.env` (600) y `~/heatsignal/freqtrade/config*.secrets.json`, fuera de git. Para cargar una
+  key sin pasarla por el chat, ver "Cargar o rotar una key" más abajo (en la VM `sudo systemctl` es
+  `systemctl --user`).
+
+## Histórico: GCP y PC (hasta 2026-12-04)
 
 ## Qué corre dónde
 | Dónde | Qué | ¿Depende de la PC? |

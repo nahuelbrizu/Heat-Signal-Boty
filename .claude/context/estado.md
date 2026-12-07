@@ -3,7 +3,7 @@
 > Foto del proyecto **hoy**, corta a propósito (se lee al inicio de cada sesión). Se **reescribe**, no se acumula:
 > lo histórico va a `historial.md` (las "Novedades" viejas están al final, en "Archivo de estado.md"), las
 > decisiones a `decisions.md` (leer solo la sección que haga falta, ver su índice). Contenido al día hasta
-> **2026-10-27**; achicado el 2026-11-18.
+> **2026-12-07** (migración a la Mac); achicado el 2026-11-18.
 
 ## Cómo trabajar barato
 
@@ -11,16 +11,22 @@ Tareas chicas directo, sin subagentes; agentes solo para trabajo grande y, si es
 nada de polling; revisar una vez por semana (lunes, con la revisión semanal). No leer `decisions.md` ni `historial.md`
 enteros: buscar con grep y leer el tramo. El grafo usa la API de Anthropic (se paga aparte del plan de Claude, con tope de US$5 por semana).
 
-## Dónde corre: en la PC desde 2026-11-18 (la VM está caída)
+## Dónde corre: en la Mac desde 2026-12-07 (VM Lima `heatsignal`)
 
-La VM de GCP se apagó entre el 2026-10-27 y el 28 porque el proyecto tiene la **facturación deshabilitada**. Vertex
-también queda sin servicio, así que el grafo corre **sin LLM** hasta cargar una key nueva en `~/heatsignal/.env`.
-Ahora todo corre en la PC (WSL) como **servicios de usuario** (`systemctl --user`, linger activo):
-- `~/heatsignal/` tiene la estructura de la VM: `backend`, `deploy` y `freqtrade` son symlinks al repo (corre el
-  código de desarrollo, sin deploy); `data/` se restauró del respaldo de Drive `backups/vm/2026-10-25T0300Z`;
-  `.env` es de la PC.
-- Puertos (Windows reserva 7992–8991): panel `127.0.0.1:18001`, FreqUI Donchian `18081`, Freqtrade de hipótesis
-  `18082`. Las credenciales de FreqUI están en `~/heatsignal/freqtrade/config.secrets.json` (nuevas, generadas en la PC).
+Migrado de la PC (WSL) a una Mac Intel (macOS 12.6, i7 4 núcleos, 16 GB) con `deploy/mac/`; ver
+`migracion-mac.md`. Todo corre en una **VM Ubuntu 24.04 de Lima** (`heatsignal`, QEMU: `vz` exige macOS 13+;
+4 CPU, 8 GiB, disco 60 GiB, arranca al iniciar sesión) como **servicios de usuario** (`systemctl --user`, linger):
+- Mismas rutas que en la PC: `~/heatsignal/` (`backend`, `deploy` y `freqtrade` son symlinks al repo), `data/` vino
+  en el paquete (hueco de datos del 2026-12-04 al 2026-12-07 04:22 -03), `.env` es el de la PC + `FRED_API_KEY`.
+- Puertos reenviados por Lima a la Mac: panel `127.0.0.1:18001`, FreqUI Donchian `18081`, Freqtrade de hipótesis
+  `18082`, demo de Bybit `8083`.
+- Límites de memoria subidos con overrides (`~/.config/systemd/user/<unidad>.service.d/memoria.conf`, fuera de git):
+  `heatsignal-freqtrade-hyp` 900M/1G (con 500M/550M lo mataba el OOM) e `heatsignal-ingestion` 1500M/1800M
+  (tope de trades en memoria subido a 600k en `storage/memory.py`).
+- Git en la VM con clave SSH propia (`heatsignal-vm-mac`); identidad `nahuelbrizu`.
+- En la Mac: Homebrew 7 + QEMU 11.1.4 compilado (sin bottles para Monterey; `p11-kit` desde el tap local
+  `local/fix` sin tests, que se cuelgan en macOS 12), Lima 2.3.0 binario en `~/.local/lima-2.3.0`,
+  `~/.lima/_config/default.yaml` con `vmType: qemu`.
 - Freqtrade 2026.9 en `~/freqtrade/.venv`.
 - Worker del laboratorio en **cola local** (`heatsignal.lab.worker --local`, timer cada 5 min; unidad versionada en
   `deploy/pc/heatsignal-lab-worker.service`): toma los pedidos de `~/heatsignal/data/heatsignal_eval.sqlite` y deja
@@ -29,7 +35,7 @@ Ahora todo corre en la PC (WSL) como **servicios de usuario** (`systemctl --user
   arranca cuando Freqtrade volvió a correr, para que el hueco no infle el timing; timer semanal dom 01:00; unidad
   versionada en `deploy/pc/`): lee `~/heatsignal/data/freqtrade_dryrun.sqlite` en solo lectura y copia
   `compare_<fecha>.json` + `paper_summary.json` a `~/heatsignal/data/`.
-- Apagado porque depende de la VM: `heatsignal-tunnel`.
+- Fuera de la Mac (era el túnel a la VM de GCP): `heatsignal-tunnel`.
 - LLM del grafo: Anthropic (`ANTHROPIC_API_KEY` en `~/heatsignal/.env`, cobra por uso, aparte del plan de Claude).
 - **Grafo cada hora (2026-11-19)**: `HEATSIGNAL_ANALYSIS_MODE=hourly`, todo en Haiku 5.5 (~US$0,024 por ciclo medido,
   ~US$2,9 por semana), cierre de cada vela 1h + sesiones; 18 estrategias activas: 8 de 1h + 10 nuevas de 2h/4h
@@ -51,10 +57,10 @@ Ahora todo corre en la PC (WSL) como **servicios de usuario** (`systemctl --user
 - **Estrategias generadas (2026-11-21, fases 1 a 4)**: constructor por bloques `lab/builder.py` (registro
   `data/lab_generated.jsonl`); el agente de investigacion propone hasta 5 por semana (lunes 02:00 UTC, agente v4) que
   se validan, registran y van solas al laboratorio; panel Laboratorio -> "Estrategias generadas" e Investigacion.
-- **La PC se suspende**: 2026-11-19 03:00-10:10, 11:01-11:12, 15:44 -> 2026-11-20 14:19 y 14:37-15:08 UTC sin
-  datos. Hay que desactivar la suspension de Windows.
-- **Macro caido (2026-11-19)**: el DNS de la red de la PC devuelve NXDOMAIN para `gamma-api.polymarket.com`
-  (1.1.1.1 y 8.8.8.8 si resuelven) y falta `FRED_API_KEY` en `~/heatsignal/.env`. El calendario si se exporta.
+- **La Mac no puede suspenderse**: enchufada tiene `sleep 0`; es notebook, así que cerrar la tapa la duerme y
+  corta los datos (en la PC las suspensiones de Windows dejaban huecos).
+- **Macro OK (2026-12-07)**: en la Mac resuelve `gamma-api.polymarket.com` y se cargó `FRED_API_KEY`;
+  Polymarket y FRED con `status: ok`.
 - **Tope de LLM (2026-11-18, pedido del usuario):** US$5 por semana para todo lo que se analiza (grafo + lecciones +
   investigación), y LLM solo lunes a viernes UTC (`HEATSIGNAL_LLM_WEEKLY_USD=5`, `HEATSIGNAL_LLM_DAYS=0-4`).
   `agents/spend.py`: cada llamada anota tokens y costo de lista en `~/heatsignal/data/llm_spend.sqlite`; al llegar
