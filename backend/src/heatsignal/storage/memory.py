@@ -46,7 +46,7 @@ DEFAULT_RETENTION_S: dict[str, float] = {
 }
 DEFAULT_MAX_EVENTS: dict[str, int] = {
     "liquidation": 200_000,
-    "trade": 300_000,
+    "trade": 600_000,  # Mac: 300k cortaba la ventana de 30 min en BTC y ETH
     "ticker": 50_000,
 }
 
