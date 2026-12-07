@@ -1553,6 +1553,8 @@ def register_api(app: FastAPI, ctx: PanelContext, build_id: str) -> None:  # noq
             raise HTTPException(status_code=503, detail="paper trading no configurado en este proceso")
         return ctx.paper
 
+    INTRADAY_TIMEOUT_S = 150
+
     async def _paper_cached(key: str, ttl_s: float, fn: Callable[[], Any]) -> Any:
         """Lectura en otro hilo (conexion SQLite read-only propia y HTTP a Freqtrade), cache corto y una a la vez."""
         hit = paper_cache.get(key)
@@ -1921,6 +1923,34 @@ def register_api(app: FastAPI, ctx: PanelContext, build_id: str) -> None:  # noq
             return hit[1]
         open_by = _live_open()
         return json_safe(await _paper_cached("live", 20.0, lambda: _live_work(open_by)))
+
+    # ---------------------------------------------------------------- velas chicas del dia (intraday-day-v1, 2026-12-07)
+
+    def _intraday_work() -> dict[str, Any]:
+        import json as _json
+        import subprocess
+        import sys
+
+        if not ctx.db_paths.get("history"):
+            raise HTTPException(status_code=503, detail="velas del dia apagadas (sin base historica)")
+        # Proceso aparte y con prioridad baja: el calculo (Python puro) no le saca el GIL ni CPU a la ingesta.
+        cmd = ["nice", "-n", "10", sys.executable, "-m", "heatsignal.history.intraday", str(ctx.db_paths["history"]),
+               str(ctx.db_paths.get("macro") or ""), *_live_symbols()]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=INTRADAY_TIMEOUT_S, check=False)
+        except subprocess.TimeoutExpired:
+            raise HTTPException(status_code=503, detail=f"velas del dia: el calculo tardo mas de {INTRADAY_TIMEOUT_S} s") from None
+        if res.returncode != 0:
+            tail = (res.stderr or "").strip().splitlines()[-1:] or ["sin detalle"]
+            raise HTTPException(status_code=503, detail=f"velas del dia: fallo el calculo ({tail[0][:200]})")
+        out = _json.loads(res.stdout)
+        out["nota"] = ("velas de 1m/5m/15m cerradas del dia UTC: precio de Binance; flujo, liquidaciones, funding y OI "
+                       "de los 4 exchanges. Descriptivo: no abre ni cierra hipotesis y no es una senal")
+        return out
+
+    @app.get("/api/intraday")
+    async def intraday_view() -> Any:
+        return json_safe(await _paper_cached("intraday", 120.0, _intraday_work))
 
     # Enviar estrategias del laboratorio al bot (2026-11-19). Se registran ANTES que /api/paperbot/{strategy_id}.
     # Entran como 'seguimiento' (no deciden), "desde hoy", con los parametros que eligio el laboratorio.
