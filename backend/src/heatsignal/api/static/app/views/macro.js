@@ -1,7 +1,7 @@
 // Macro y eventos (#/macro): series de FRED con su fecha de publicación (point-in-time), calendario de FOMC / CPI /
 // empleo, probabilidades de Polymarket con mini gráfico de 7 días y estado de cada fuente. Debajo, el bloque exacto
 // que recibe el Analista de Contexto. Fuente: /api/macro (solo lectura). Lenguaje histórico: datos publicados.
-import { el, svgEl, clear, api, errorBox, card, pageHead, loading, chip, kv, table, prose, num, fixed, when, ago, isNum, DASH } from "../core.js";
+import { el, svgEl, clear, api, errorBox, card, pageHead, loading, chip, kv, table, prose, num, fixed, when, ago, isNum, DASH, tabs } from "../core.js";
 
 const STATE = { ok: ["ok", "ok"], apagado: ["warn", "apagado"], sin_datos: ["info", "sin datos todavía"], atrasado: ["warn", "atrasado"], error: ["bad", "error"], aviso: ["warn", "aviso"] };
 const KIND = { FOMC: "FOMC", CPI: "CPI", NFP: "Empleo (NFP)" };
@@ -97,7 +97,10 @@ export function renderDetail(d) {
 
 export async function mount(root, ctx) {
   const body = el("div", {}, loading()), block = el("div");
-  clear(root, pageHead("Macro y eventos", "Contexto macro point-in-time: datos publicados y probabilidades leídas, nunca pronósticos."), body, block);
+  clear(root, pageHead("Macro y eventos", "Contexto macro point-in-time: datos publicados y probabilidades leídas, nunca pronósticos."), tabs("macro", [
+    { id: "datos", label: "Datos y fuentes", nodes: [body] },
+    { id: "bloque", label: "Bloque que recibe el grafo", nodes: [block] },
+  ]));
   async function load() {
     try {
       const d = await api("/api/macro", null, ctx.signal);

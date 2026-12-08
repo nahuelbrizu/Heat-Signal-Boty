@@ -2,7 +2,7 @@
 // historial de estados, calibracion en 10 buckets e hipotesis paginadas.
 import {
   el, clear, api, errorBox, when, int, dur, frac, fixed, card, table, pageHead, loading, statusChip, STRATEGY_STATUS, rateText, ciBar,
-  brierText, signed, kv, stat, pager, shortId, chip, isNum,
+  brierText, signed, kv, stat, pager, shortId, chip, isNum, tabsFrom
 } from "../core.js";
 import { calibrationChart, legend, css } from "../charts.js";
 import { hypTable } from "../hyp-ui.js";
@@ -75,10 +75,12 @@ async function detail(root, ctx, id) {
   }
 
   const cal = s.calibration || [];
-  clear(root,
+  clear(root, ...tabsFrom("estrategia-detalle", [
     pageHead(s.description, el("span", { class: "mono small" }, s.strategy_id), el("span", { class: "row" }, statusChip(STRATEGY_STATUS, s.status), s.symbol ? chip(s.symbol) : null),
       el("a", { href: "#/estrategias" }, "← Estrategias")),
+    "§editar",
     editCard(ctx, s, (r) => setTimeout(() => ctx.navigate("#/estrategias/" + (r.version_of ? r.strategy_id : s.strategy_id)), 1500)),
+    "§top",
     el("div", { class: "stats" },
       stat("Acierto", tr.resolved ? frac(tr.rate, 0) : "—", rateText(tr.wins, tr.resolved, tr.ci95)),
       stat("PnL neto medio", signed(tr.mean_pnl_pct), "bruto " + (isNum(tr.mean_gross_pnl_pct) ? fixed(tr.mean_gross_pnl_pct, 2) + " %" : "—")),
@@ -86,14 +88,17 @@ async function detail(root, ctx, id) {
       stat("Alpha medio", signed(tr.mean_alpha_pct), "neto − mantener"),
       stat("Confidence medio", isNum(tr.mean_confidence) ? fixed(tr.mean_confidence, 2) : "—", brierText(tr.brier, tr.brier_reference)),
       stat("Hipótesis", int(s.hypotheses.total), `${int(s.hypotheses.pending)} pendientes · ${int(s.hypotheses.resolved)} resueltas · ${int(s.hypotheses.expired_no_data)} sin datos`)),
+    "§rendimiento",
     tr.resolved ? card("Intervalo de la tasa de acierto", rateText(tr.wins, tr.resolved, tr.ci95), ciBar(tr.rate, tr.ci95),
       tr.resolved < 30 ? el("p", { class: "small warn-t", style: { marginTop: "8px" } }, "Muestra chica (n < 30): el intervalo es ancho y la tasa todavía no distingue suerte de señal.") : null) : null,
+    "§condiciones",
     el("div", { class: "grid two" },
       card("Condiciones", "pre-registradas", el("h3", {}, "Entrada"), jsonBlock(s.entry_conditions), el("h3", { style: { marginTop: "10px" } }, "Salida"), jsonBlock(s.exit_conditions),
         kv([["Horizonte", dur(s.horizon_s)], ["Autor", s.author || "—"], ["Registrada", when(s.registered_ms)],
           ["Primera hipótesis", s.first_hypothesis_ms ? when(s.first_hypothesis_ms) : "—"], ["Última hipótesis", s.last_hypothesis_ms ? when(s.last_hypothesis_ms) : "—"]])),
       card("Historial de estados", "", table([{ label: "Estado" }, { label: "Desde" }],
         (s.status_history || []).map((h) => [statusChip(STRATEGY_STATUS, h.status), when(h.changed_ms, true)]), { label: "Historial de estados" }))),
+    "§rendimiento",
     card("Calibración del confidence", "10 tramos de igual ancho · diagrama de confiabilidad",
       cal.some((b) => b.n) ? el("div", {}, calibrationChart(cal),
         legend([[css("--accent"), "tasa de acierto observada en el tramo (barra) · bigote = IC 95 %", true], [css("--s2"), "confidence medio del tramo", true], [css("--faint"), "diagonal = calibración perfecta"]]),
@@ -103,8 +108,9 @@ async function detail(root, ctx, id) {
         table([{ label: "Tramo" }, { label: "n", cls: "n" }, { label: "Confidence medio", cls: "n" }, { label: "Acierto", cls: "n" }, { label: "IC 95 %", cls: "n" }],
           cal.map((b) => [fixed(b.lower, 1) + "–" + fixed(b.upper, 1), int(b.n), isNum(b.mean_confidence) ? fixed(b.mean_confidence, 2) : "—",
             isNum(b.hit_rate) ? frac(b.hit_rate, 0) : "—", b.ci95 ? frac(b.ci95[0], 0) + "–" + frac(b.ci95[1], 0) : "—"]), { label: "Calibración" }))),
+    "§hipotesis",
     card("Hipótesis de esta estrategia", "más nuevas primero", hypBox),
-  );
+  ], [["rendimiento", "Rendimiento"], ["condiciones", "Condiciones y estados"], ["hipotesis", "Hipótesis"], ["editar", "Editar"]]));
   await loadHyps();
   return { refresh: loadHyps };
 }

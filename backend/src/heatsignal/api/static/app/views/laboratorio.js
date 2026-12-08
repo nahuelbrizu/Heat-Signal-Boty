@@ -3,7 +3,7 @@
 // Diagnosticos anti-sobreajuste (lab.diagnostics): columna PBO en la tabla y, en el detalle, PBO por CSCV + grafico
 // de vecinos (Sharpe con cada parametro movido +-20 % / +-40 %). renderOverview / renderDetail: render puro (tests).
 import {
-  el, clear, api, errorBox, int, fixed, frac, num, card, table, pageHead, loading, chip, kv, stat, isNum, signedFrac, svgEl, tabs
+  el, clear, api, errorBox, int, fixed, frac, num, card, table, pageHead, loading, chip, kv, stat, isNum, signedFrac, svgEl, tabs, tabsFrom
 } from "../core.js";
 import { makeChart, disposeChart, css, xyChart, signedBars, legend } from "../charts.js";
 import { labRequestAction, labRequestsBlock } from "../actions.js";
@@ -338,7 +338,8 @@ async function detail(root, ctx, id) {
   catch (e) { clear(root, pageHead(id, null, null, el("a", { href: "#/laboratorio" }, "← Laboratorio")), errorBox(e, "el detalle") || ""); return; }
   ctx.setTitle("Lab " + d.strategy_id);
   const charts = [];
-  clear(root, ...detailTabs(detailBody(d, charts)));
+  clear(root, ...tabsFrom("lab-detalle", detailBody(d, charts),
+    [["resultado", "Resultado"], ["ficha", "Ficha y salidas"], ["robustez", "Robustez y costos"]], { initial: "resultado" }));
   return { unmount: () => { charts.forEach(disposeChart); } };
 }
 
@@ -466,21 +467,6 @@ function detailBody(d, charts) {
           el("span", { class: "mono small" }, Object.entries(w.params || {}).map(([k, v]) => k + "=" + v).join(", ")), fixed(w.train_sharpe, 2)]),
         { label: "Ventanas walk-forward", scroll: true, caption: "El Sharpe de entrenamiento está inflado por la selección: el que cuenta es el OOS de arriba." })),
   ].filter(Boolean);
-}
-
-/** Agrupa el detalle en subsecciones: lo de antes del primer marcador "§x" va arriba; "§top" tambien. */
-function detailTabs(parts) {
-  const g = { head: [] };
-  let cur = "head";
-  for (const x of parts) {
-    if (typeof x === "string" && x.startsWith("§")) { cur = x.slice(1); g[cur] = g[cur] || []; continue; }
-    g[cur].push(x);
-  }
-  return [...g.head, ...(g.top || []), tabs("lab-detalle", [
-    { id: "resultado", label: "Resultado", nodes: g.resultado || [] },
-    { id: "ficha", label: "Ficha y salidas", nodes: g.ficha || [] },
-    { id: "robustez", label: "Robustez y costos", nodes: g.robustez || [] },
-  ], { initial: "resultado" })];
 }
 
 /** Linea de capital (estrategia, canasta, B&H medio) en lightweight-charts. */

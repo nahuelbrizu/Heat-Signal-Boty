@@ -23,6 +23,11 @@
 > - Decisiones pendientes: sección `## Abiertas` (cerca del final).
 
 ## Cerradas
+- **Subsecciones en pestañas (2026-12-08).** \`core.js\` \`tabs(key, sections)\` y \`tabsFrom(key, parts, labels)\`
+  (marcadores "§id"): paneles ocultos sin desmontar (los refrescos siguen), pestaña recordada por página
+  (sessionStorage), \`force\` para abrir la que corresponde al entrar a un detalle, barra fija arriba. Aplicado a
+  Resumen, Paper (con manuales anidadas), Laboratorio (lista y detalle), Moneda, Semanal, Sistema, Macro, Bot paper,
+  detalle de hipótesis y de estrategia. Los números clave quedan arriba, fuera de las pestañas.
 - **Panel editable, etapas 2-5 (2026-12-08).** Actividad en Resumen (api/activity_api.py: servicios y timers
   systemd con qué es, última corrida, duración, resultado, próxima; línea de tiempo con ciclos y acciones; log por
   unidad). Estrategias: pausar/reanudar/archivar = evento de estado (paused/archived; el grafo no las instancia) y

@@ -320,6 +320,18 @@ export function tabs(key, sections, { initial, force = false } = {}) {
   return node;
 }
 
+/** Agrupa una lista de nodos en pestañas con marcadores "§id": lo anterior al primer marcador (y "§top") queda
+ *  arriba, fuera de las pestañas. labels: [[id, etiqueta], ...] en el orden de las pestañas. */
+export function tabsFrom(key, parts, labels, opts) {
+  const g = { head: [] };
+  let cur = "head";
+  for (const x of parts) {
+    if (typeof x === "string" && x.startsWith("§")) { cur = x.slice(1); g[cur] = g[cur] || []; continue; }
+    if (x) g[cur].push(x);
+  }
+  return [...g.head, ...(g.top || []), tabs(key, labels.map(([id, label]) => ({ id, label, nodes: g[id] || [] })), opts)];
+}
+
 export function field(label, control) { return el("label", { class: "field" }, el("span", {}, label), control); }
 export function select(name, options, value) {
   return el("select", { name }, options.map(([v, t]) => {

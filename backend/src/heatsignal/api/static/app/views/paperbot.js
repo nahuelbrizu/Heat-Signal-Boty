@@ -6,7 +6,7 @@
 // el backtest todavia puede descartarlas; huecos y corridas con error a la vista; tasas con n e IC.
 import {
   el, clear, api, apiPost, errorBox, when, int, num, frac, price, card, table, pageHead, loading, chip, kv, stat, isNum,
-  signedFrac, rateText, sym as toSym, DASH, fixed,
+  signedFrac, rateText, sym as toSym, DASH, fixed, tabs
 } from "../core.js";
 import { css, signedBars, legend, xyChart } from "../charts.js";
 import { exitChips, exitRows, reasonBars, motivoChip, MOTIVO } from "../exits-ui.js";
@@ -106,7 +106,11 @@ export async function mount(root, ctx) {
   const top = el("div", {}, loading());
   const detailBox = el("div", {});
   const enrollBox = el("div", {});
-  clear(root, head, top, enrollBox, detailBox);
+  clear(root, head, tabs("paperbot", [
+    { id: "estrategias", label: "Estrategias", nodes: [top] },
+    { id: "detalle", label: "Detalle", nodes: [detailBox] },
+    { id: "enviar", label: "Enviar del laboratorio", nodes: [enrollBox] },
+  ], { initial: ctx.route.parts[0] ? "detalle" : "estrategias", force: Boolean(ctx.route.parts[0]) }));
   let ov = null;
   const selected = () => ctx.route.parts[0] || (ov && ov.strategies.length ? ov.strategies[0].strategy_id : null);
 

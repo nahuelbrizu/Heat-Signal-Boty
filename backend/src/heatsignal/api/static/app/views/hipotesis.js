@@ -2,7 +2,7 @@
 // y detalle (/api/hypotheses/{id}) con "¿acerto?", precio real al vencer, movimiento real, PnL neto vs mantener y su ciclo.
 import {
   el, clear, api, errorBox, when, int, dur, fixed, price, card, table, pageHead, loading, statusChip, HYP_STATUS, STRATEGY_STATUS,
-  kv, pager, field, select, dirSpan, signed, shortId, prose, wilson, rateText, ciBar, chip, isNum, verdictChip, sym as toSym,
+  kv, pager, field, select, dirSpan, signed, shortId, prose, wilson, rateText, ciBar, chip, isNum, verdictChip, sym as toSym, tabs, tabsFrom
 } from "../core.js";
 import { hypTable } from "../hyp-ui.js";
 import { notesCard } from "../notes-ui.js";
@@ -138,12 +138,12 @@ async function detail(root, ctx, id) {
       .then((l) => clear(lessonSlot, lessonBox(l, null)))
       .catch((e) => { if (e && e.status === 404) clear(lessonSlot, lessonBox(null)); else { const b = errorBox(e, "la lección"); if (b) clear(lessonSlot, b); } });
   }
-  clear(root,
+  clear(root, ...tabsFrom("hipotesis-detalle", [
     pageHead(el("span", {}, dirSpan(h.direction), " ", h.symbol), el("span", { class: "mono small" }, h.hypothesis_id),
       el("span", { class: "row" }, statusChip(HYP_STATUS, h.status), verdictChip(h)), el("a", { href: "#/hipotesis" }, "← Hipótesis")),
     big,
-    notesCard(ctx, "hypothesis", h.hypothesis_id),
-    el("div", { class: "grid two", style: { marginTop: "16px" } },
+    "§datos",
+    el("div", { class: "grid two" },
       card("Contra la realidad", "",
         kv([
           ["Precio de entrada", price(h.entry_price)],
@@ -174,9 +174,11 @@ async function detail(root, ctx, id) {
           ["Ciclo que la generó", h.run_id ? el("a", { href: ctx.href("ciclos", [h.run_id]) }, h.run_id) : "—"],
         ]),
         el("h3", { style: { marginTop: "12px" } }, "Justificación"), prose(h.rationale || "—"))),
+    "§recorrido",
     excursionCard(h),
     h.status === "resolved" ? card("Lección", el("a", { href: ctx.href("lecciones", [], { strategy_id: h.strategy_id }) }, "diario de lecciones →"),
       el("p", { class: "small muted" }, RULE_TEXT), lessonSlot) : null,
+    "§contexto",
     st ? card("Estrategia", el("a", { href: ctx.href("estrategias", [st.strategy_id]) }, "ver track record →"),
       el("p", {}, el("b", {}, st.description), " ", statusChip(STRATEGY_STATUS, st.status)),
       el("pre", { class: "mono small", style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 } },
@@ -184,5 +186,7 @@ async function detail(root, ctx, id) {
     card("Razonamiento del ciclo", cyc ? el("span", {}, el("a", { href: ctx.href("ciclos", [cyc.run_id]) }, cyc.run_id), " · ", when(cyc.ts_ms)) : "",
       cyc ? symbolAnalysis(cyc.analysis, cyc.decision, ctx.href, { open: false })
         : el("p", { class: "muted" }, h.run_id ? el("span", {}, "El ciclo no está en el historial; puede estar en los checkpoints: ", el("a", { href: ctx.href("ciclos", [h.run_id]) }, "abrir " + h.run_id)) : "Esta hipótesis no tiene ciclo asociado.")),
-  );
+    "§notas",
+    notesCard(ctx, "hypothesis", h.hypothesis_id),
+  ], [["datos", "Datos y resultado"], ["recorrido", "Recorrido y lección"], ["contexto", "Estrategia y ciclo"], ["notas", "Notas"]]));
 }
