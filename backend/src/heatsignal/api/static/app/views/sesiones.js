@@ -4,6 +4,7 @@
 import { el, clear, api, errorBox, when, card, pageHead, loading, chip, seg, kv, prose, price, fixed, frac, usd, signed, isNum, base, norm, sym as toSym, DASH } from "../core.js";
 import { htfPanel, trendChip } from "../htf-ui.js";
 import { css } from "../charts.js";
+import { orbCard } from "../orb-ui.js";
 
 const SHORT = { asia: "Asia", europa: "Londres", eeuu: "NY", cierre: "Cierre" };
 const CODE_STATUS = { ok: ["ok", "datos completos"], partial: ["warn", "datos parciales"], missing: ["bad", "sin datos"] };
@@ -51,7 +52,7 @@ export async function mount(root, ctx) {
   const htf = symbol ? htfPanel(ctx, symbol, { title: "Velas de 1h de " + base(symbol) + " con las aperturas de sesión" }) : null;
   clear(root,
     pageHead("Sesiones del día", "Al cerrar la primera vela de 1h de cada sesión se analiza por código y se suma al diario del día; el grafo recibe el diario. Lenguaje histórico."),
-    head, card("Línea de tiempo", "hora local del navegador · UTC entre paréntesis", timeline), htf ? htf.node : null,
+    head, card("Línea de tiempo", "hora local del navegador · UTC entre paréntesis", timeline), symbol ? orbCard(ctx, symbol) : null, htf ? htf.node : null,
     card("Análisis acumulado del día", "orden: Asia → Europa → EE.UU. → cierre", journalBox));
   let data = null;
 

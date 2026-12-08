@@ -3,7 +3,7 @@
 > Foto del proyecto **hoy**, corta a propósito (se lee al inicio de cada sesión). Se **reescribe**, no se acumula:
 > lo histórico va a `historial.md` (las "Novedades" viejas están al final, en "Archivo de estado.md"), las
 > decisiones a `decisions.md` (leer solo la sección que haga falta, ver su índice). Contenido al día hasta
-> **2026-12-07** (migración a la Mac); achicado el 2026-11-18.
+> **2026-12-08** (panel editable, corazonadas, rangos de apertura); achicado el 2026-11-18.
 
 ## Cómo trabajar barato
 
@@ -19,7 +19,7 @@ Migrado de la PC (WSL) a una Mac Intel (macOS 12.6, i7 4 núcleos, 16 GB) con `d
 - Mismas rutas que en la PC: `~/heatsignal/` (`backend`, `deploy` y `freqtrade` son symlinks al repo), `data/` vino
   en el paquete (hueco de datos del 2026-12-04 al 2026-12-07 04:22 -03), `.env` es el de la PC + `FRED_API_KEY`.
 - Puertos reenviados por Lima a la Mac: panel `127.0.0.1:18001`, FreqUI Donchian `18081`, Freqtrade de hipótesis
-  `18082`, demo de Bybit `8083`.
+  `18082`, demo de Bybit `8083`, bot manual `18084` (`heatsignal-freqtrade-manual`, dry-run).
 - Límites de memoria subidos con overrides (`~/.config/systemd/user/<unidad>.service.d/memoria.conf`, fuera de git):
   `heatsignal-freqtrade-hyp` 900M/1G (con 500M/550M lo mataba el OOM) e `heatsignal-ingestion` 1500M/1800M
   (tope de trades en memoria subido a 600k en `storage/memory.py`).
@@ -80,6 +80,13 @@ Migrado de la PC (WSL) a una Mac Intel (macOS 12.6, i7 4 núcleos, 16 GB) con `d
 - Si WSL se apaga, todo se detiene: la PC tiene que estar prendida y WSL corriendo.
 
 Lo de abajo describe lo que corría en la VM; en la PC es igual salvo lo indicado arriba.
+- **Panel editable (2026-12-08)**: Paper trading -> operaciones manuales al bot manual (dry-run, largo y corto) o
+  a la demo de Bybit (solo largo), con revisión de riesgo y límites editables (versionados); **Corazonadas**
+  (`#/corazonadas`, máquina del tiempo timemachine-v1, se guardan antes del resultado y se resuelven solas);
+  Resumen -> actividad de cada servicio y timer con su log; Estrategias -> pausar/reanudar/archivar y versión
+  nueva; Laboratorio -> cancelar/editar/reenviar pedidos; Hipótesis y ciclos -> notas y etiquetas; Análisis ->
+  conclusión del CIO como tercer turno del debate; Sesiones -> rangos de apertura (orb-v1, descriptivo). Todo con
+  nota en `data/panel_actions.sqlite` (append-only). Detalle: decisions.md "Panel editable".
 
 ## Qué corre solo
 

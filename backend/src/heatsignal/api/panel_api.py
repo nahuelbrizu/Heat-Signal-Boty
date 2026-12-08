@@ -2053,6 +2053,33 @@ def register_api(app: FastAPI, ctx: PanelContext, build_id: str) -> None:  # noq
     async def intraday_view() -> Any:
         return json_safe(await _paper_cached("intraday", 120.0, _intraday_work))
 
+    # ---------------------------------------------------------------- rangos de apertura por sesion (orb-v1, 2026-12-08)
+
+    def _orb_work() -> dict[str, Any]:
+        import json as _json
+        import subprocess
+        import sys
+
+        if not ctx.db_paths.get("history"):
+            raise HTTPException(status_code=503, detail="rangos de apertura apagados (sin base historica)")
+        cmd = ["nice", "-n", "10", sys.executable, "-m", "heatsignal.history.orb", str(ctx.db_paths["history"]),
+               *_live_symbols()]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=INTRADAY_TIMEOUT_S, check=False)
+        except subprocess.TimeoutExpired:
+            raise HTTPException(status_code=503, detail=f"rangos de apertura: tardo mas de {INTRADAY_TIMEOUT_S} s") from None
+        if res.returncode != 0:
+            tail = (res.stderr or "").strip().splitlines()[-1:] or ["sin detalle"]
+            raise HTTPException(status_code=503, detail=f"rangos de apertura: fallo el calculo ({tail[0][:200]})")
+        out = _json.loads(res.stdout)
+        out["nota"] = ("rango de los primeros 30 min de cada sesion y primer cierre de 1m fuera (precio de Binance). "
+                       "Descriptivo: cuenta lo que paso en los ultimos 30 dias, no es una senal ni abre operaciones")
+        return out
+
+    @app.get("/api/orb")
+    async def orb_view() -> Any:
+        return json_safe(await _paper_cached("orb", 120.0, _orb_work))
+
     # Operaciones manuales y limites de riesgo (2026-12-08): api/manual_api.py
     from .manual_api import register_manual
 

@@ -11,6 +11,17 @@
 
 ## Entradas
 
+### 2026-12-08 — Panel editable completo
+- Velas chicas del día (intraday, subproceso con nice ~23 s). Operaciones manuales (bot manual 18084 + demo Bybit,
+  tag `man:` con stop/toma, revisión de riesgo, límites editables y versionados; la estrategia Donchian ignora los
+  trades manuales). Conclusión del CIO en el debate.
+- Corazonadas + máquina del tiempo (adaptada de day-trader-skill a cripto: velas de 5m de 60 días de klines por hora
+  del día, 5.000 réplicas, semilla 19). Registro de actividad en Resumen. Estrategias (paused/archived, versión
+  nueva), laboratorio (cancelar/reenviar), notas y etiquetas en hipótesis y ciclos. Rangos de apertura por sesión
+  (orb-v1) en Sesiones.
+- Suite: 1554 passed (sin test_poller, sensible al CPU de la Mac). FRED ya corre con la key del .env (13.4k obs.).
+- Próximo: que el usuario cargue corazonadas reales; con ~30 resueltas comparar su acierto con el del sistema.
+
 ### 2026-10-27
 - Deploy de SL/TP (commit fa2bbdd, 2026-10-26 20:03 UTC). Túnel: puertos 18001/18081 y WSL mirrored (conexion.md).
 - Noticias del mundo: 12 feeds generalistas + temas `newstopics-v1` + bloque "Mundo" para el Analista de Contexto
