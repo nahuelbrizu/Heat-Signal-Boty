@@ -5,15 +5,19 @@ import {
   OUTCOME, wilson, rateText, ciBar, providersText, loading, isNum, num, api, fixed, usd, signedFrac,
 } from "../core.js";
 import { computeAlerts } from "../alerts.js";
+import { mountActivity } from "../activity-ui.js";
 
 // Wallet personal (/api/wallet): se pide aparte cada 60 s; el resumen se redibuja cada 5 s con lo ultimo que llego.
 let walletData = null;
 let walletAt = 0;
 
 export async function mount(root, ctx) {
+  // registro de actividad: caja propia, no se redibuja con el resumen cada 5 s (un log abierto queda abierto)
+  const activityBox = el("div", { style: { marginTop: "16px" } });
+  mountActivity(activityBox, ctx);
   const render = (s) => {
-    if (!s) { clear(root, pageHead("Resumen"), loading("Esperando el primer dato del proceso…")); return; }
-    clear(root, view(s, ctx));
+    if (!s) { clear(root, pageHead("Resumen"), loading("Esperando el primer dato del proceso…"), activityBox); return; }
+    clear(root, view(s, ctx), activityBox);
   };
   const loadWallet = async () => {
     if (Date.now() - walletAt < 60000) return;

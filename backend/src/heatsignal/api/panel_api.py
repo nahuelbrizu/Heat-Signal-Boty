@@ -1994,6 +1994,10 @@ def register_api(app: FastAPI, ctx: PanelContext, build_id: str) -> None:  # noq
     from .manual_api import register_manual
 
     register_manual(app, ctx, json_safe)
+    # Registro de actividad para el Resumen (2026-12-08): api/activity_api.py
+    from .activity_api import register_activity
+
+    register_activity(app, ctx, json_safe)
 
     # Enviar estrategias del laboratorio al bot (2026-11-19). Se registran ANTES que /api/paperbot/{strategy_id}.
     # Entran como 'seguimiento' (no deciden), "desde hoy", con los parametros que eligio el laboratorio.
