@@ -149,18 +149,12 @@ def timeline(us: list[dict[str, Any]], cycles: list[dict[str, Any]], actions: li
 def register_activity(app: FastAPI, ctx: Any, json_safe: Any, run: Runner = _run) -> None:
     cache: dict[str, tuple[float, Any]] = {}
 
-    def work() -> dict[str, Any]:
-        errors = []
+    def work(cycles: list[dict[str, Any]], errors: list[str]) -> dict[str, Any]:
         try:
             us = units(run)
         except Exception as exc:  # noqa: BLE001 - se declara
-            us, errors = [], [f"systemd: {exc}"[:200]]
-        cycles: list[dict[str, Any]] = []
-        if getattr(ctx, "cycle_log", None) is not None:
-            try:
-                cycles = ctx.cycle_log.page(limit=20)[1]
-            except Exception as exc:  # noqa: BLE001
-                errors.append(f"ciclos: {type(exc).__name__}")
+            us = []
+            errors.append(f"systemd: {exc}"[:200])
         actions: list[dict[str, Any]] = []
         man = getattr(ctx, "manual", None)
         if man is not None:
@@ -181,7 +175,15 @@ def register_activity(app: FastAPI, ctx: Any, json_safe: Any, run: Runner = _run
         hit = cache.get("a")
         if hit and time.time() - hit[0] < 30:
             return hit[1]
-        out = json_safe(await asyncio.to_thread(work))
+        # el historial de ciclos es SQLite del hilo del loop (como /api/cycles): se lee aca, no en el hilo de trabajo
+        cycles: list[dict[str, Any]] = []
+        errors: list[str] = []
+        if getattr(ctx, "cycle_log", None) is not None:
+            try:
+                cycles = ctx.cycle_log.page(limit=20)[1]
+            except Exception as exc:  # noqa: BLE001 - se declara
+                errors.append(f"ciclos: {type(exc).__name__}")
+        out = json_safe(await asyncio.to_thread(work, cycles, errors))
         cache["a"] = (time.time(), out)
         return out
 
