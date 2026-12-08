@@ -165,7 +165,7 @@ export const CYCLE_STATUS = {
   no_llm: ["warn", "sin LLM"], error: ["bad", "error"],
 };
 export const HYP_STATUS = { pending: ["info", "pendiente"], resolved: ["ok", "resuelta"], expired_no_data: ["warn", "sin datos de precio"] };
-export const STRATEGY_STATUS = { pending: ["info", "registrada"], running: ["ok", "activa"], evaluated: ["", "cerrada"] };
+export const STRATEGY_STATUS = { pending: ["info", "registrada"], running: ["ok", "activa"], evaluated: ["", "cerrada"], paused: ["warn", "pausada"], archived: ["", "archivada"] };
 export const OUTCOME = { hypothesis: ["ok", "abrió hipótesis"], no_hypothesis: ["", "no entró"], rejected: ["bad", "rechazada"] };
 export const TONE = { positive: ["ok", "positivo"], negative: ["bad", "negativo"], mixed: ["warn", "mixto"], neutral: ["", "neutral"], none: ["", "sin noticias"] };
 export const statusChip = (map, s) => { const [k, t] = map[s] || ["", s || DASH]; return chip(t, k); };

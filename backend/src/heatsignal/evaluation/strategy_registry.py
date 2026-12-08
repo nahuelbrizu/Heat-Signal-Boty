@@ -31,6 +31,8 @@ class StrategyStatus(str, Enum):
     PENDING = "pending"
     RUNNING = "running"
     EVALUATED = "evaluated"
+    PAUSED = "paused"  # desde el panel (2026-12-08): el grafo no la instancia; se reanuda
+    ARCHIVED = "archived"  # final: no se instancia mas; sus hipotesis y estadisticas quedan
 
 
 class StrategyHypothesis(BaseModel):

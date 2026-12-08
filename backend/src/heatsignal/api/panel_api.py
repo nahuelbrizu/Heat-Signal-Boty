@@ -1998,6 +1998,10 @@ def register_api(app: FastAPI, ctx: PanelContext, build_id: str) -> None:  # noq
     from .activity_api import register_activity
 
     register_activity(app, ctx, json_safe)
+    # Editar estrategias (etapa 3): pausar, reanudar, archivar, version nueva
+    from .strategy_edit_api import register_strategy_edit
+
+    register_strategy_edit(app, ctx, json_safe, action_body)
 
     # Enviar estrategias del laboratorio al bot (2026-11-19). Se registran ANTES que /api/paperbot/{strategy_id}.
     # Entran como 'seguimiento' (no deciden), "desde hoy", con los parametros que eligio el laboratorio.

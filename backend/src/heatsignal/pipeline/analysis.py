@@ -108,8 +108,9 @@ class CycleResult:
 
 
 def active_strategies(registry: StrategySource) -> list[StrategyHypothesis]:
-    """Estrategias que el Sintetizador puede instanciar: todas menos las ya evaluadas."""
-    return [s for s in registry.get_all() if s.status != StrategyStatus.EVALUATED]
+    """Estrategias que el Sintetizador puede instanciar: todas menos las evaluadas, pausadas o archivadas."""
+    stopped = {StrategyStatus.EVALUATED, StrategyStatus.PAUSED, StrategyStatus.ARCHIVED}
+    return [s for s in registry.get_all() if s.status not in stopped]
 
 
 def _norm(symbol: str) -> str:

@@ -6,6 +6,7 @@ import {
 } from "../core.js";
 import { calibrationChart, legend, css } from "../charts.js";
 import { hypTable } from "../hyp-ui.js";
+import { editCard } from "../strategy-edit-ui.js";
 
 export async function mount(root, ctx) {
   if (ctx.route.parts[0]) return detail(root, ctx, ctx.route.parts[0]);
@@ -77,6 +78,7 @@ async function detail(root, ctx, id) {
   clear(root,
     pageHead(s.description, el("span", { class: "mono small" }, s.strategy_id), el("span", { class: "row" }, statusChip(STRATEGY_STATUS, s.status), s.symbol ? chip(s.symbol) : null),
       el("a", { href: "#/estrategias" }, "← Estrategias")),
+    editCard(ctx, s, (r) => setTimeout(() => ctx.navigate("#/estrategias/" + (r.version_of ? r.strategy_id : s.strategy_id)), 1500)),
     el("div", { class: "stats" },
       stat("Acierto", tr.resolved ? frac(tr.rate, 0) : "—", rateText(tr.wins, tr.resolved, tr.ci95)),
       stat("PnL neto medio", signed(tr.mean_pnl_pct), "bruto " + (isNum(tr.mean_gross_pnl_pct) ? fixed(tr.mean_gross_pnl_pct, 2) + " %" : "—")),
