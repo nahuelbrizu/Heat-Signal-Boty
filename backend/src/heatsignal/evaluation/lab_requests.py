@@ -91,7 +91,7 @@ def _row(r: tuple) -> dict[str, Any]:
     detail = json.loads(r[9]) if r[9] else {}
     return {"request_id": r[0], "created_ms": r[1], "strategy_ids": json.loads(r[2]), "symbols": json.loads(r[3]),
             "note": r[4], "origin": r[5], "status": r[6], "status_ms": r[7], "worker": r[8],
-            "error": detail.get("error"), "result": detail.get("result")}
+            "error": detail.get("error"), "result": detail.get("result"), "cancelled": bool(detail.get("cancelled"))}
 
 
 class LabRequestStore:
@@ -156,6 +156,18 @@ class LabRequestStore:
 
     def done(self, request_id: str, result: dict[str, Any], worker: str | None = None) -> dict[str, Any]:
         return self._transition(request_id, "done", worker=worker, detail={"result": result})
+
+    def cancel(self, request_id: str, reason: str) -> dict[str, Any]:
+        """Cancela una solicitud PENDIENTE desde el panel (2026-12-08): evento 'error' con cancelled=True (la columna
+        status tiene CHECK y la tabla es append-only: no se agrega un estado nuevo). Una corriendo no se cancela:
+        es del worker."""
+        cur = self.get(request_id)
+        if cur is None:
+            raise LabRequestError(f"solicitud {request_id} no existe")
+        if cur["status"] != "pending":
+            raise LabRequestError(f"solo se cancela una solicitud pendiente (esta {cur['status']})")
+        return self._transition(request_id, "error", worker="panel",
+                                detail={"error": f"cancelada desde el panel: {reason}"[:MAX_ERROR], "cancelled": True})
 
     def fail(self, request_id: str, error: str, worker: str | None = None) -> dict[str, Any]:
         return self._transition(request_id, "error", worker=worker, detail={"error": error[:MAX_ERROR]})

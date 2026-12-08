@@ -94,6 +94,18 @@ class LabRequestBody(BaseModel):
     note: str = Field("", max_length=500)
 
 
+class LabCancelBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    note: str = Field(min_length=3, max_length=500)
+
+
+class LabResendBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    strategy_ids: list[str] | None = Field(None, min_length=1, max_length=20)  # None = las mismas
+    symbols: list[str] | None = Field(None, min_length=1, max_length=10)
+    note: str = Field(min_length=3, max_length=450)
+
+
 class PaperbotEnrollBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     strategy_ids: list[str] = Field(min_length=1, max_length=10)
@@ -1434,8 +1446,11 @@ def register_api(app: FastAPI, ctx: PanelContext, build_id: str) -> None:  # noq
         return ctx.lab_requests
 
     @app.post("/api/lab/requests", status_code=201)
-    async def lab_request_create(request: Request) -> dict[str, Any]:
+    async def lab_request_create(request: Request) -> Any:
         body = await action_body(request, LabRequestBody)
+        return _create_lab_request(body)
+
+    def _create_lab_request(body: LabRequestBody) -> Any:
         queue = _require_queue()
         lab_view = _lab_view(ctx)
         if not isinstance(lab_view, dict) or not isinstance(lab_view.get("strategies"), list):
@@ -1483,6 +1498,54 @@ def register_api(app: FastAPI, ctx: PanelContext, build_id: str) -> None:  # noq
     async def lab_request_detail(request_id: str = PathParam(..., max_length=64)) -> dict[str, Any]:
         r = _request_or_404(request_id)
         return lab_request_json(r, ctx.lab_requests.events(request_id))
+
+    # editar la cola (etapa 4, 2026-12-08): cancelar una pendiente; reenviar (igual o cambiada) = solicitud NUEVA.
+    # Las solicitudes son inmutables: "editar" = reenviar cambiada, y si la original seguia pendiente se cancela.
+    def _lab_log(action: str, status: str, target: str, params: dict[str, Any], detail: str = "",
+                 result: dict[str, Any] | None = None) -> None:
+        if getattr(ctx, "manual", None) is not None:
+            from ..paper.manual import ActionLog
+
+            ActionLog(ctx.manual.log_path).record(action, status, target=target, params=params, detail=detail,
+                                                  result=result, section="laboratorio")
+
+    @app.post("/api/lab/requests/{request_id}/cancel")
+    async def lab_request_cancel(request: Request, request_id: str = PathParam(..., max_length=64)) -> Any:
+        body = await action_body(request, LabCancelBody)
+        _request_or_404(request_id)
+        from ..evaluation.lab_requests import LabRequestError
+
+        try:
+            r = ctx.lab_requests.cancel(request_id, body.note.strip())
+        except LabRequestError as exc:
+            _lab_log("cancelar", "rechazada", request_id, body.model_dump(), detail=str(exc))
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        _lab_log("cancelar", "ok", request_id, body.model_dump())
+        return lab_request_json(r)
+
+    @app.post("/api/lab/requests/{request_id}/resend", status_code=201)
+    async def lab_request_resend(request: Request, request_id: str = PathParam(..., max_length=64)) -> Any:
+        body = await action_body(request, LabResendBody)
+        old = _request_or_404(request_id)
+        new_body = LabRequestBody(strategy_ids=body.strategy_ids or old["strategy_ids"],
+                                  symbols=body.symbols or old["symbols"],
+                                  note=(body.note.strip() + f" (reenvio de {request_id[:8]})")[:500])
+        out = _create_lab_request(new_body)
+        if isinstance(out, JSONResponse):
+            _lab_log("reenviar", "rechazada", request_id, body.model_dump(), detail="cola llena")
+            return out
+        replaced = False
+        if old["status"] == "pending":
+            from ..evaluation.lab_requests import LabRequestError
+
+            try:
+                ctx.lab_requests.cancel(request_id, f"reemplazada por {out['request_id'][:8]}")
+                replaced = True
+            except LabRequestError:  # el worker la tomo justo: queda corriendo, se declara
+                pass
+        _lab_log("reenviar", "ok", request_id, body.model_dump(),
+                 result={"new": out["request_id"], "replaced": replaced})
+        return {**out, "replaced": replaced, "resend_of": request_id}
 
     @app.get("/api/lab/requests/{request_id}/result")
     async def lab_request_result(request_id: str = PathParam(..., max_length=64)) -> Any:

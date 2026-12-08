@@ -131,14 +131,15 @@ export function labRequestsBlock(ctx, { symbol = null, limit = 20 } = {}) {
       let items = d.items || [];
       if (symbol) items = items.filter((r) => (r.symbols || []).some((s) => norm(s) === norm(symbol)));
       clear(box,
-        table([{ label: "Pedido" }, { label: "Estado" }, { label: "Estrategias" }, { label: "Símbolos" }, { label: "Creado" }, { label: "Estado desde" }, { label: "Resultado / error" }],
+        table([{ label: "Pedido" }, { label: "Estado" }, { label: "Estrategias" }, { label: "Símbolos" }, { label: "Creado" }, { label: "Estado desde" }, { label: "Resultado / error" }, { label: "" }],
           items.map((r) => [el("span", { class: "mono small", title: r.request_id }, shortId(r.request_id)),
-            el("span", {}, labStatusChip(r.status), r.worker ? el("div", { class: "small muted" }, "worker " + r.worker) : null),
+            el("span", {}, r.cancelled ? chip("cancelada", "") : labStatusChip(r.status), r.worker ? el("div", { class: "small muted" }, "worker " + r.worker) : null),
             { v: el("span", { class: "small" }, (r.strategy_ids || []).join(", ").replace("*", "todas")), cls: "wrap" }, (r.symbols || []).join(", "),
             r.created_ms ? when(r.created_ms) : "—", r.status_ms ? ago(r.status_ms) : "—",
             { v: el("div", {}, r.error ? el("div", { class: "err small" }, r.error) : null, r.result ? resultText(r.result) : null,
               r.note ? el("div", { class: "muted small" }, "nota: " + r.note) : null,
-              r.result_url ? resultLink(ctx, r.result_url) : null, !r.error && !r.result && !r.note ? "—" : null), cls: "wrap" }]),
+              r.result_url ? resultLink(ctx, r.result_url) : null, !r.error && !r.result && !r.note ? "—" : null), cls: "wrap" },
+            requestEdit(ctx, r, load)]),
           { empty: symbol ? "No hay pedidos para esta moneda." : "Todavía no se pidió nada al laboratorio.", label: "Pedidos al laboratorio" }),
         symbol ? null : pager(d.total || 0, limit, offset, (o) => { offset = o; load(); }));
     } catch (e) {
@@ -177,4 +178,49 @@ function resultLink(ctx, url) {
     } catch (e) { clear(box, errorBox(e, "el resultado") || ""); btn.disabled = false; }
   });
   return el("div", { style: { marginTop: "4px" } }, btn, box);
+}
+
+/** Editar un pedido (etapa 4): cancelar si esta pendiente; reenviar igual o cambiado (pedido NUEVO; si el original
+ *  seguia pendiente, queda cancelado). Nota obligatoria: queda en el registro de actividad. */
+function requestEdit(ctx, r, reload) {
+  const box = el("div", {});
+  if (r.status === "running") return el("span", { class: "muted small" }, "corriendo");
+  const val = (c) => String(c.value ?? c.getAttribute("value") ?? "").trim();
+  const list = (c) => val(c).split(",").map((x) => x.trim()).filter(Boolean);
+  const open = (mode) => {
+    const note = el("input", { type: "text", maxlength: "400", placeholder: "nota (obligatoria)" });
+    const ids = el("input", { type: "text", value: (r.strategy_ids || []).join(", ") });
+    const syms = el("input", { type: "text", value: (r.symbols || []).join(", ") });
+    const msg = el("div", { class: "small" });
+    const ok = el("button", { class: "btn small primary", type: "button" }, mode === "cancel" ? "Cancelar pedido" : "Enviar pedido nuevo");
+    const no = el("button", { class: "btn small", type: "button" }, "Volver");
+    no.addEventListener("click", () => clear(box, buttons()));
+    ok.addEventListener("click", async () => {
+      ok.disabled = true;
+      try {
+        const base = "/api/lab/requests/" + encodeURIComponent(r.request_id);
+        if (mode === "cancel") await apiPost(base + "/cancel", { note: val(note) }, ctx.signal);
+        else {
+          const d = await apiPost(base + "/resend", { note: val(note), strategy_ids: list(ids), symbols: list(syms) }, ctx.signal);
+          clear(msg, "Pedido nuevo " + shortId(d.request_id) + (d.replaced ? " (el original quedó cancelado)" : ""));
+        }
+        setTimeout(reload, 800);
+      } catch (e) { ok.disabled = false; clear(msg, errorBox(e, "el pedido") || ""); }
+    });
+    clear(box, mode === "cancel" ? null : el("div", {}, el("div", { class: "small muted" }, "estrategias"), ids, el("div", { class: "small muted" }, "símbolos"), syms),
+      note, el("div", { class: "row" }, ok, no), msg);
+  };
+  const buttons = () => {
+    const out = [];
+    if (r.status === "pending") {
+      const c = el("button", { class: "btn small", type: "button" }, "Cancelar");
+      c.addEventListener("click", () => open("cancel"));
+      out.push(c);
+    }
+    const s = el("button", { class: "btn small", type: "button" }, r.status === "pending" ? "Editar" : "Reenviar");
+    s.addEventListener("click", () => open("resend"));
+    out.push(s);
+    return el("div", { class: "row" }, ...out);
+  };
+  return clear(box, buttons());
 }

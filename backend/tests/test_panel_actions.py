@@ -390,3 +390,38 @@ def test_gcloud_remote_builds_quoted_commands(monkeypatch) -> None:
     cmd = seen[0]
     assert cmd[:4] == ["gcloud", "compute", "ssh", "--zone"] and cmd[5] == "vm" and cmd[6] == "--command"
     assert "heatsignal.evaluation.lab_requests fail abc --error 'a'\"'\"'b; rm -rf /'" in cmd[7]
+
+
+async def test_lab_request_cancel_and_resend(tmp_path) -> None:
+    """Etapa 4: cancelar una pendiente; reenviar = pedido nuevo (y la original pendiente queda cancelada)."""
+    from heatsignal.paper.manual import ActionLog, ManualSources
+
+    ctx = await _queue_ctx(tmp_path)
+    ctx.manual = ManualSources(log_path=tmp_path / "actions.sqlite", bots={}, call=None)
+    c = _client(ctx)
+    mk = lambda: c.post("/api/lab/requests", headers=H, json={"strategy_ids": ["donchian-ensemble-v1"], "symbols": ["XRPUSDT"]})  # noqa: E731
+    a = (await mk()).json()["request_id"]
+    assert (await c.post(f"/api/lab/requests/{a}/cancel", json={"note": "no va"})).status_code == 403
+    assert (await c.post(f"/api/lab/requests/{a}/cancel", headers=H, json={"note": ""})).status_code == 422
+    r = await c.post(f"/api/lab/requests/{a}/cancel", headers=H, json={"note": "me equivoque"})
+    assert r.status_code == 200 and r.json()["status"] == "error" and r.json()["cancelled"]
+    assert "me equivoque" in r.json()["error"]
+    r = await c.post(f"/api/lab/requests/{a}/cancel", headers=H, json={"note": "otra vez"})
+    assert r.status_code == 400 and "pendiente" in r.json()["detail"]
+    # reenviar una cancelada (igual): pedido nuevo
+    r = await c.post(f"/api/lab/requests/{a}/resend", headers=H, json={"note": "de nuevo"})
+    assert r.status_code == 201 and r.json()["resend_of"] == a and not r.json()["replaced"]
+    b = r.json()["request_id"]
+    # editar una pendiente: pedido nuevo con otros simbolos y la original cancelada
+    r = await c.post(f"/api/lab/requests/{b}/resend", headers=H, json={"note": "con SOL", "symbols": ["SOLUSDT"]})
+    assert r.status_code == 201 and r.json()["replaced"] and r.json()["symbols"] == ["SOLUSDT"]
+    assert "reenvio de" in r.json()["note"]
+    assert (await c.get(f"/api/lab/requests/{b}")).json()["cancelled"]
+    bad = await c.post(f"/api/lab/requests/{b}/resend", headers=H, json={"note": "mal", "strategy_ids": ["inventada-v9"]})
+    assert bad.status_code == 400
+    running = ctx.lab_requests.claim_next()
+    rid_run = running["request_id"]
+    r = await c.post(f"/api/lab/requests/{rid_run}/cancel", headers=H, json={"note": "frenar"})
+    assert r.status_code == 400 and "corriendo" not in r.json()["detail"] and "running" in r.json()["detail"]
+    acts = ActionLog(tmp_path / "actions.sqlite").recent(20, "laboratorio")
+    assert [x["status"] for x in acts].count("rechazada") == 2 and acts[-1]["action"] == "cancelar"
