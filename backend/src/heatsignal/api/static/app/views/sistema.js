@@ -1,6 +1,6 @@
 // Sistema (/api/system): version, uptime, RAM, tamaños de bases, disco, backups, errores recientes y configuracion.
 // Se refresca cada 45 s mientras la vista esta abierta.
-import { el, clear, api, errorBox, when, ago, int, dur, bytes, card, table, pageHead, loading, chip, kv, stat, isNum, prose } from "../core.js";
+import { el, clear, api, errorBox, when, ago, int, dur, bytes, card, table, pageHead, loading, chip, kv, stat, isNum, prose, tabs } from "../core.js";
 import { storageCard } from "../storage-ui.js";
 
 const DB_LABEL = { eval: "Evaluación (estrategias, hipótesis, ciclos)", history: "Historia (barras, liquidaciones, noticias)", checkpoints: "Checkpoints del grafo", lab_summary: "Resumen del laboratorio", freqtrade: "Freqtrade dry-run (paper trading, solo lectura)", paper_summary: "Comparación paper vs backtest (publicada desde la PC)" };
@@ -33,7 +33,10 @@ function runtimeCard(rt) {
 
 export async function mount(root, ctx) {
   const body = el("div", {}, loading()), storeBox = el("div");
-  clear(root, pageHead("Sistema", "Operación del proceso de ingesta en la VM (solo lectura)."), body, storeBox);
+  clear(root, pageHead("Sistema", "Operación del proceso de ingesta en la VM (solo lectura)."), tabs("sistema", [
+    { id: "estado", label: "Estado y errores", nodes: [body] },
+    { id: "almacenamiento", label: "Almacenamiento", nodes: [storeBox] },
+  ]));
 
   async function load() {
     try { render(await api("/api/system", null, ctx.signal)); }

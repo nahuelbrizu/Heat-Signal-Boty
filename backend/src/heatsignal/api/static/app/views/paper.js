@@ -4,7 +4,7 @@
 // las diferencias de diseno ya documentadas (rebalanceo 5 %, sin slippage, reinversion) del resto.
 import {
   el, clear, api, errorBox, when, int, num, fixed, frac, price, dur, card, table, pageHead, loading, chip, kv, stat, isNum,
-  signedFrac, field, select, wilson, rateText, ciBar, sym as toSym, parseMs, extLink, DASH,
+  signedFrac, field, select, wilson, rateText, ciBar, sym as toSym, parseMs, extLink, DASH, tabs
 } from "../core.js";
 import { makeChart, disposeChart, css, signedBars, legend, toChartTime, xyChart } from "../charts.js";
 import { mountHypFt } from "../hyp-ft-ui.js";
@@ -45,7 +45,14 @@ export async function mount(root, ctx) {
   const hypBox = el("div", { class: "stack", style: { marginTop: "24px" } }, loading("Cargando las hipótesis en Freqtrade…"));
   // Operaciones manuales (2026-12-08): bot manual (dry-run propio) y demo de Bybit, con revision de riesgo
   const manualBox = el("div", { class: "stack" });
-  clear(root, head, manualBox, top, demoBox, cmpBox, hypBox);
+  hypBox.style.marginTop = "0";
+  clear(root, head, tabs("paper", [
+    { id: "manual", label: "Operaciones manuales", nodes: [manualBox] },
+    { id: "donchian", label: "Donchian (dry-run)", nodes: [top] },
+    { id: "demo", label: "Demo Bybit", nodes: [demoBox] },
+    { id: "backtest", label: "Contra backtest", nodes: [cmpBox] },
+    { id: "hyp", label: "Hipótesis 1h", nodes: [hypBox] },
+  ]));
   mountManual(manualBox, ctx).catch(() => {});
   async function loadDemo() {
     try { clear(demoBox, renderDemo(await api("/api/paper/demo", null, ctx.signal))); } catch (e) {

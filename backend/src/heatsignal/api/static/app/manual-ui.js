@@ -3,7 +3,7 @@
 // editables (cada cambio es una version nueva) y registro de todas las acciones. Nada es plata real.
 import {
   el, clear, api, apiPost, errorBox, card, table, chip, stat, field, select, loading, when, int, fixed, price, usd,
-  signedFrac, isNum, DASH,
+  signedFrac, isNum, DASH, tabs
 } from "./core.js";
 
 const STATUS = { ok: ["ok", "ok"], rechazada: ["warn", "rechazada"], error: ["bad", "error"] };
@@ -249,7 +249,12 @@ export async function mountManual(root, ctx) {
   const botsBox = el("div", { class: "grid two" });
   const limitsBox = el("div", {});
   const logBox = el("div", {});
-  clear(root, formBox, botsBox, limitsBox, logBox);
+  clear(root, tabs("paper-manual", [
+    { id: "orden", label: "Nueva orden", nodes: [formBox] },
+    { id: "bots", label: "Bots y posiciones", nodes: [botsBox] },
+    { id: "limites", label: "Límites de riesgo", nodes: [limitsBox] },
+    { id: "registro", label: "Registro", nodes: [logBox] },
+  ]));
   async function load(first = false) {
     try {
       st.data = await api("/api/manual", null, ctx.signal);

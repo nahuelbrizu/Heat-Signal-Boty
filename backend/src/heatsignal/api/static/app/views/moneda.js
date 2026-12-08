@@ -3,7 +3,7 @@
 // con las acciones "Analizar ahora" y "Mandar al laboratorio".
 import {
   el, clear, api, errorBox, when, ago, int, usd, price, funding, card, table, pageHead, loading, chip, seg, stat, statusChip, CYCLE_STATUS, OUTCOME,
-  wilson, rateText, ciBar, base, norm, sym as toSym, extLink, fixed, signedFrac, isNum,
+  wilson, rateText, ciBar, base, norm, sym as toSym, extLink, fixed, signedFrac, isNum, tabs
 } from "../core.js";
 import { candlePanel } from "../candles.js";
 import { symbolAnalysis } from "../analysis-ui.js";
@@ -44,18 +44,19 @@ export async function mount(root, ctx) {
       el("div", {}, el("p", { class: "small muted" }, "Corre el grafo ahora solo para " + coin + " (analistas, debate y decisión). Tarda 1–2 min y usa llamadas al LLM."), analyzeAction(ctx, symbol)),
       el("div", {}, el("p", { class: "small muted" }, "Pide al laboratorio que pruebe estrategias del lote sobre " + coin + ". Lo corre tu PC; puede tardar horas."), labActionSlot))),
     statsBox,
-    htf.node,
-    candles.node,
-    el("div", { class: "grid two" },
+    tabs("moneda", [
+    { id: "graficos", label: "Gráficos", nodes: [htf.node, candles.node] },
+    { id: "grafo", label: "Grafo y aciertos", nodes: [el("div", { class: "grid two" },
       card("Último análisis del grafo", el("a", { href: "#/analisis" }, "todas las criptos →"), analysisBox),
       card("Ciclos que analizaron " + coin, el("a", { href: "#/ciclos" }, "historial completo →"), cyclesBox)),
-    card("Hipótesis sobre " + coin, el("a", { href: ctx.href("hipotesis", [], { symbol }) }, "explorar con filtros →"), hypBox),
-    card("Acierto según la tendencia del día (" + coin + ")", "n e IC 95 % en cada tasa", trendBox),
-    el("div", { class: "grid two" },
+    card("Acierto según la tendencia del día (" + coin + ")", "n e IC 95 % en cada tasa", trendBox)] },
+    { id: "hipotesis", label: "Hipótesis", nodes: [card("Hipótesis sobre " + coin, el("a", { href: ctx.href("hipotesis", [], { symbol }) }, "explorar con filtros →"), hypBox)] },
+    { id: "noticias", label: "Noticias y datos", nodes: [el("div", { class: "grid two" },
       card("Noticias de " + coin, el("a", { href: ctx.href("noticias", [], { symbol: coin }) }, "buscar →"), newsBox),
-      card("Datos guardados", el("a", { href: ctx.href("datos", [], { symbol }) }, "explorador de barras →"), dataBox)),
-    card("Laboratorio", el("a", { href: "#/laboratorio" }, "lote completo →"), labBox,
-      el("h3", { style: { margin: "14px 0 6px" } }, "Pedidos al laboratorio para " + coin), reqs.node),
+      card("Datos guardados", el("a", { href: ctx.href("datos", [], { symbol }) }, "explorador de barras →"), dataBox))] },
+    { id: "lab", label: "Laboratorio", nodes: [card("Laboratorio", el("a", { href: "#/laboratorio" }, "lote completo →"), labBox,
+      el("h3", { style: { margin: "14px 0 6px" } }, "Pedidos al laboratorio para " + coin), reqs.node)] },
+    ]),
   );
 
   // ------------------------------------------------------------ mercado

@@ -3,7 +3,7 @@
 // Diagnosticos anti-sobreajuste (lab.diagnostics): columna PBO en la tabla y, en el detalle, PBO por CSCV + grafico
 // de vecinos (Sharpe con cada parametro movido +-20 % / +-40 %). renderOverview / renderDetail: render puro (tests).
 import {
-  el, clear, api, errorBox, int, fixed, frac, num, card, table, pageHead, loading, chip, kv, stat, isNum, signedFrac, svgEl,
+  el, clear, api, errorBox, int, fixed, frac, num, card, table, pageHead, loading, chip, kv, stat, isNum, signedFrac, svgEl, tabs
 } from "../core.js";
 import { makeChart, disposeChart, css, xyChart, signedBars, legend } from "../charts.js";
 import { labRequestAction, labRequestsBlock } from "../actions.js";
@@ -319,13 +319,14 @@ export async function mount(root, ctx) {
     crit ? el("div", { class: "note" }, "Para pasar a paper trading tiene que cumplir todos los criterios: DSR ≥ " + fixed(crit.criterios.dsr_min, 2) +
       ", costo de equilibrio ≥ " + fixed(crit.criterios.breakeven_vs_cost_min, 1) + "× el esperado, p contra azar ≤ " + fixed(crit.criterios.p_random_max, 2) +
       ", y ganarle a la canasta y al buy & hold medio.") : null,
-    labTable(items, ctx.href, (id) => ctx.navigate(ctx.href("laboratorio", [id]))),
-    generatedCard(ctx),
-    programCard(d.program),
-    benchmarkCard(d.benchmark_ta),
-    card("Pedidos al laboratorio", el("span", { class: "small muted" }, "los corre tu PC (worker); pueden tardar minutos u horas"),
-      el("div", { style: { marginBottom: "12px" } }, labRequestAction(ctx, coin ? [coin] : symbols, all, () => reqs.reload())),
-      reqs.node),
+    tabs("laboratorio", [
+      { id: "estrategias", label: "Estrategias", badge: items.length, nodes: [labTable(items, ctx.href, (id) => ctx.navigate(ctx.href("laboratorio", [id])))] },
+      { id: "pedidos", label: "Pedidos", nodes: [card("Pedidos al laboratorio", el("span", { class: "small muted" }, "los corre tu PC (worker); pueden tardar minutos u horas"),
+        el("div", { style: { marginBottom: "12px" } }, labRequestAction(ctx, coin ? [coin] : symbols, all, () => reqs.reload())),
+        reqs.node)] },
+      { id: "generadas", label: "Generadas", nodes: [generatedCard(ctx)] },
+      { id: "programa", label: "Programa y benchmark", nodes: [programCard(d.program), benchmarkCard(d.benchmark_ta)] },
+    ]),
   );
   return { refresh: () => reqs.reload() };
 }
@@ -337,7 +338,7 @@ async function detail(root, ctx, id) {
   catch (e) { clear(root, pageHead(id, null, null, el("a", { href: "#/laboratorio" }, "← Laboratorio")), errorBox(e, "el detalle") || ""); return; }
   ctx.setTitle("Lab " + d.strategy_id);
   const charts = [];
-  clear(root, ...detailBody(d, charts));
+  clear(root, ...detailTabs(detailBody(d, charts)));
   return { unmount: () => { charts.forEach(disposeChart); } };
 }
 
@@ -418,23 +419,23 @@ function detailBody(d, charts) {
           (d.holdout.verdict ? d.holdout.verdict.pasa : d.holdout.confirma) ? "ok" : "bad") : null),
       el("a", { href: "#/laboratorio" }, "← Laboratorio")),
     holdoutNote(d.data && d.data.holdout_start, d.holdout && typeof d.holdout === "object" ? "ABIERTO" : (d.data && d.data.holdout) || "SELLADO"),
-    d.spec ? card("Ficha de la estrategia", d.spec.family ? chip(d.spec.family) : "", specBlock(d.spec, { full: true })) : null,
+    "§ficha", d.spec ? card("Ficha de la estrategia", d.spec.family ? chip(d.spec.family) : "", specBlock(d.spec, { full: true })) : null,
     d.exits || (d.diagnostics && d.diagnostics.salidas) ? exitsCard(d.exits, d.diagnostics && d.diagnostics.salidas) : null,
-    el("div", { class: "stats" },
+    "§top", el("div", { class: "stats" },
       stat("Sharpe OOS", fixed(o.sharpe, 2), o.sharpe_ci95 ? "IC 95 % " + fixed(o.sharpe_ci95[0], 2) + " a " + fixed(o.sharpe_ci95[1], 2) : ""),
       stat("PSR / DSR", fixed(o.psr, 3) + " / " + fixed(o.dsr, 3), (d.n_combinations === 1 ? "PSR (sin corrección de selección) · " : "") + "SR0 anual " + fixed(o.sr0_annual, 3) + " · " + int(d.n_combinations) + " combinaciones"),
       stat("Retorno total", signedFrac(o.total_return), int(o.days) + " días fuera de muestra"),
       stat("Máx. drawdown", frac(o.max_drawdown), ""),
       stat("Trades", int(o.trades), isNum(hr.hit_rate) ? "acertó " + frac(hr.hit_rate, 0) + " de " + int(hr.n) + " (IC " + frac(hr.lo, 0) + "–" + frac(hr.hi, 0) + ")" : ""),
       stat("Track record mínimo", isNum(o.min_trl_days) ? int(o.min_trl_days) + " días" : "—", "para que el Sharpe sea distinguible de SR0")),
-    card("Veredicto", pass ? chip("cumple todos los criterios", "ok") : chip("no cumple", "warn"), checkChips(d.verdict && d.verdict.checks),
+    "§resultado", card("Veredicto", pass ? chip("cumple todos los criterios", "ok") : chip("no cumple", "warn"), checkChips(d.verdict && d.verdict.checks),
       d.verdict && d.verdict.criterios ? el("p", { class: "small muted", style: { marginTop: "8px" } }, "Criterios: " + Object.entries(d.verdict.criterios).map(([k, v]) => k + " = " + v).join(" · ")) : null),
-    programDetailCard(d.programa),
-    tradeQualityCard(o.trade_quality, "Calidad de los trades (fuera de muestra)", o.trades),
+    "§ficha", programDetailCard(d.programa),
+    "§resultado", tradeQualityCard(o.trade_quality, "Calidad de los trades (fuera de muestra)", o.trades),
     card("Curva de capital fuera de muestra", "estrategia vs canasta y buy & hold", eqBox),
-    diagnosticsCard(d.diagnostics),
-    d.holdout && typeof d.holdout === "object" ? holdoutCard(d.holdout, charts) : null,
-    el("div", { class: "grid two" },
+    "§robustez", diagnosticsCard(d.diagnostics),
+    "§resultado", d.holdout && typeof d.holdout === "object" ? holdoutCard(d.holdout, charts) : null,
+    "§robustez", el("div", { class: "grid two" },
       card("Costo → Sharpe", "bps por lado",
         curve.length ? xyChart({ series: [{ name: "Sharpe", color: css("--s1"), points: curve }], xLabel: "costo (bps por lado)", yLabel: "Sharpe",
           xFmt: (v) => num(v, 0), yFmt: (v) => num(v, 2), ariaLabel: "Sharpe en función del costo por lado",
@@ -465,6 +466,21 @@ function detailBody(d, charts) {
           el("span", { class: "mono small" }, Object.entries(w.params || {}).map(([k, v]) => k + "=" + v).join(", ")), fixed(w.train_sharpe, 2)]),
         { label: "Ventanas walk-forward", scroll: true, caption: "El Sharpe de entrenamiento está inflado por la selección: el que cuenta es el OOS de arriba." })),
   ].filter(Boolean);
+}
+
+/** Agrupa el detalle en subsecciones: lo de antes del primer marcador "§x" va arriba; "§top" tambien. */
+function detailTabs(parts) {
+  const g = { head: [] };
+  let cur = "head";
+  for (const x of parts) {
+    if (typeof x === "string" && x.startsWith("§")) { cur = x.slice(1); g[cur] = g[cur] || []; continue; }
+    g[cur].push(x);
+  }
+  return [...g.head, ...(g.top || []), tabs("lab-detalle", [
+    { id: "resultado", label: "Resultado", nodes: g.resultado || [] },
+    { id: "ficha", label: "Ficha y salidas", nodes: g.ficha || [] },
+    { id: "robustez", label: "Robustez y costos", nodes: g.robustez || [] },
+  ], { initial: "resultado" })];
 }
 
 /** Linea de capital (estrategia, canasta, B&H medio) en lightweight-charts. */

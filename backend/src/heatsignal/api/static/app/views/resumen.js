@@ -2,7 +2,7 @@
 // laboratorio y alertas. Todo sale de /api/summary (se redibuja con cada poll de 5 s).
 import {
   el, clear, int, dur, pct, frac, price, bytes, ago, when, chip, stat, card, kv, table, pageHead, statusChip, CYCLE_STATUS,
-  OUTCOME, wilson, rateText, ciBar, providersText, loading, isNum, num, api, fixed, usd, signedFrac,
+  OUTCOME, wilson, rateText, ciBar, providersText, loading, isNum, num, api, fixed, usd, signedFrac, tabs,
 } from "../core.js";
 import { computeAlerts } from "../alerts.js";
 import { mountActivity } from "../activity-ui.js";
@@ -17,7 +17,7 @@ export async function mount(root, ctx) {
   mountActivity(activityBox, ctx);
   const render = (s) => {
     if (!s) { clear(root, pageHead("Resumen"), loading("Esperando el primer dato del proceso…"), activityBox); return; }
-    clear(root, view(s, ctx), activityBox);
+    clear(root, view(s, ctx, activityBox));
   };
   const loadWallet = async () => {
     if (Date.now() - walletAt < 60000) return;
@@ -58,7 +58,7 @@ function walletCard(w) {
     el("p", { class: "small muted", style: { marginTop: "8px" } }, "Precio actual: mark medio de los exchanges en vivo. Para cargar la cantidad, editá wallet.json en la VM (campo qty)."));
 }
 
-function view(s, ctx) {
+function view(s, ctx, activityBox) {
   const now = s.now_ms;
   const alerts = computeAlerts(s);
   const c = s.counts || {};
@@ -171,13 +171,13 @@ function view(s, ctx) {
     pageHead("Resumen", el("span", {}, "Actualizado ", when(now, true), " · proceso arriba hace " + dur(s.uptime_s))),
     el("div", { class: "note info" }, "Lenguaje histórico: todo lo que muestra el panel describe lo que pasó (\"acertó en X % de N casos\"), nunca lo que va a pasar."),
     statsRow,
-    alertsBox,
-    walletCard(walletData),
-    el("div", { class: "grid two" }, graph, track),
-    el("div", { class: "grid two" }, exchanges, fresh),
-    market,
-    el("div", { class: "grid two" }, recCard, labCard(s.lab)),
-    el("div", { class: "grid two" }, paperCard(s.paper, now)),
+    tabs("resumen", [
+      { id: "general", label: "General", nodes: [alertsBox, walletCard(walletData)] },
+      { id: "grafo", label: "Grafo y aciertos", nodes: [el("div", { class: "grid two" }, graph, track)] },
+      { id: "datos", label: "Datos y exchanges", nodes: [el("div", { class: "grid two" }, exchanges, fresh), market, recCard] },
+      { id: "lab", label: "Laboratorio y paper", nodes: [el("div", { class: "grid two" }, labCard(s.lab), paperCard(s.paper, now))] },
+      { id: "actividad", label: "Actividad", nodes: [activityBox] },
+    ]),
   );
 }
 

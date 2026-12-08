@@ -4,7 +4,7 @@
 // semana y avisos de muestra chica. Honestidad: lenguaje histórico, toda tasa con n e IC; una semana no prueba nada.
 import {
   el, clear, api, errorBox, when, int, num, frac, card, table, pageHead, loading, chip, kv, stat, isNum, signedFrac,
-  signedPct, rateText, ciBar, prose, sym as toSym, DASH,
+  signedPct, rateText, ciBar, prose, sym as toSym, DASH, tabs
 } from "../core.js";
 import { reasonBars, FT_REASON, MOTIVO } from "../exits-ui.js";
 
@@ -256,7 +256,10 @@ export async function mount(root, ctx) {
   const head = pageHead("Revisión semanal", "Cierre por código de la semana UTC (lunes a domingo), los lunes 00:30 UTC. Guardada append-only; solo lectura.");
   const top = el("div", {}, loading());
   const detail = el("div", {});
-  clear(root, head, top, detail);
+  clear(root, head, tabs("semanal", [
+    { id: "semana", label: "Revisión de la semana", nodes: [detail] },
+    { id: "semanas", label: "Todas las semanas", nodes: [top] },
+  ], { initial: "semana", force: Boolean(ctx.route.parts[0]) }));
   async function load() {
     try {
       const data = await api("/api/weekly", null, ctx.signal);

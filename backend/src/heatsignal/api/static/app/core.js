@@ -274,6 +274,52 @@ export function seg(label, options, value, onPick) {
     options.map(([v, text]) => el("button", { type: "button", "aria-pressed": String(v === value), onclick: () => onPick(v) }, text ?? v)));
 }
 
+/**
+ * Subsecciones en pestañas (2026-12-08). sections: [{ id, label, badge?, nodes: [...] }] (secciones vacias se omiten).
+ * Todos los paneles quedan en el DOM (solo se ocultan): los refrescos de cada caja siguen funcionando. La pestaña
+ * elegida se recuerda por `key` (sessionStorage) y sobrevive a los redibujos. Teclado: flechas, Inicio, Fin.
+ */
+const TAB_MEMORY = new Map();
+export function tabs(key, sections, { initial, force = false } = {}) {
+  const list = sections.filter((x) => x && (x.nodes || []).some(Boolean));
+  if (!list.length) return null;
+  let stored = TAB_MEMORY.get(key);
+  try { stored = stored || globalThis.sessionStorage?.getItem("tab:" + key); } catch { /* sin storage */ }
+  if (force && initial) stored = initial;
+  let current = list.some((x) => x.id === stored) ? stored : (initial && list.some((x) => x.id === initial) ? initial : list[0].id);
+  const uid = "tabs-" + key.replace(/[^a-z0-9]/gi, "");
+  const buttons = [], panels = [];
+  const pick = (id, focus) => {
+    current = id;
+    TAB_MEMORY.set(key, id);
+    try { globalThis.sessionStorage?.setItem("tab:" + key, id); } catch { /* sin storage */ }
+    list.forEach((x, i) => {
+      const on = x.id === id;
+      buttons[i].setAttribute("aria-selected", String(on));
+      buttons[i].setAttribute("tabindex", on ? "0" : "-1");
+      if (on) panels[i].removeAttribute("hidden"); else panels[i].setAttribute("hidden", "");
+      if (on && focus) buttons[i].focus();
+    });
+    // los graficos creados en un panel oculto miden 0: al mostrarlo se les pide que se reacomoden
+    try { if (typeof globalThis.dispatchEvent === "function" && typeof Event === "function") globalThis.dispatchEvent(new Event("resize")); } catch { /* sin DOM */ }
+  };
+  list.forEach((x, i) => {
+    const b = el("button", { type: "button", role: "tab", id: uid + "-t-" + x.id, "aria-controls": uid + "-p-" + x.id,
+      onclick: () => pick(x.id) }, x.label, x.badge != null && x.badge !== "" ? el("span", { class: "tab-badge" }, String(x.badge)) : null);
+    b.addEventListener("keydown", (e) => {
+      const n = list.length;
+      const j = e.key === "ArrowRight" ? (i + 1) % n : e.key === "ArrowLeft" ? (i - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+      if (j >= 0) { e.preventDefault(); pick(list[j].id, true); }
+    });
+    buttons.push(b);
+    panels.push(el("div", { role: "tabpanel", id: uid + "-p-" + x.id, "aria-labelledby": uid + "-t-" + x.id, class: "tab-panel stack" }, ...x.nodes));
+  });
+  const bar = el("div", { class: "tabs", role: "tablist", "aria-label": "Subsecciones" }, buttons);
+  const node = el("div", { class: "tabs-wrap" }, bar, panels);
+  pick(current);
+  return node;
+}
+
 export function field(label, control) { return el("label", { class: "field" }, el("span", {}, label), control); }
 export function select(name, options, value) {
   return el("select", { name }, options.map(([v, t]) => {

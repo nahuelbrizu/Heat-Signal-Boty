@@ -266,3 +266,13 @@ textarea { font: inherit; color: var(--ink); background: var(--surface); border:
 svg.spark { display: block; color: var(--s1); max-width: 100%; }
 svg.spark .grid-l { stroke: var(--line); stroke-dasharray: 2 3; }
 .spark-wrap { display: inline-block; min-width: 100px; }
+
+/* Subsecciones en pestañas (core.js tabs) */
+.tabs { display: flex; gap: 2px; flex-wrap: wrap; border-bottom: 1px solid var(--line-strong); margin: 4px 0 14px; position: sticky; top: 0; z-index: 5; background: var(--bg); }
+.tabs button[role="tab"] { border: 0; background: transparent; padding: 8px 14px; cursor: pointer; min-height: 38px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font: inherit; }
+.tabs button[role="tab"]:hover { color: var(--ink); background: var(--accent-soft); }
+.tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 650; }
+.tabs button[role="tab"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tab-badge { margin-left: 6px; font-size: 11px; padding: 1px 6px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); }
+.tab-panel[hidden] { display: none; }
+.tab-panel .tabs { position: static; margin-top: 0; }
