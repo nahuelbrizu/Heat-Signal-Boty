@@ -23,6 +23,14 @@
 > - Decisiones pendientes: sección `## Abiertas` (cerca del final).
 
 ## Cerradas
+- **Corazonadas + máquina del tiempo (2026-12-08, etapa 1b, timemachine-v1).** Vista `#/corazonadas`: el usuario
+  describe una operación (par, dirección, stop %, toma %, horizonte ≤ 48 h, por qué). Se simula con la máquina del
+  tiempo (adaptada de trader-timemachine, MIT, a cripto 24/7: velas de 5m de los últimos 60 días de `klines` 1m de
+  Binance, sorteadas por hora del día ±2 velas, 5.000 réplicas, semilla 19; stop antes que toma si una vela toca los
+  dos; historia real de la misma regla; veredicto ponderado por R). Se GUARDA antes del resultado (append-only en
+  panel_actions.sqlite) y se resuelve sola al vencer con bars_1m reales (sin minutos: `sin_datos`, nunca se
+  inventa). Se manda al bot manual o a la demo con la revisión de riesgo. Límite declarado: sortea velas como
+  independientes (no ve rachas ni noticias). Corre en subproceso con nice (~2 s).
 - **Operaciones manuales desde el panel (2026-12-08, etapa 1 de "editar desde la UI").** Pedido del usuario: poder
   modificar, editar, eliminar y "enviar operaciones" desde cada sección. Decidido (preguntado): (a) "eliminar" =
   archivar y "editar" una estrategia = versión nueva (regla anti-p-hacking: nada se borra de las estadísticas);
