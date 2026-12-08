@@ -574,6 +574,26 @@ def _rss_bytes() -> int | None:
 
 # ---- rutas ---------------------------------------------------------------------------------------
 
+def _cio_lookup(db: Path | None, run_ids: set[str]) -> dict[tuple[str, str], dict[str, Any]]:
+    """Veredicto del CIO por (run_id, simbolo) para cerrar el debate en el panel. {} sin base o sin tabla."""
+    from ..pipeline.analysis import cio_conclusion
+
+    if db is None or not Path(db).exists():
+        return {}
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    for rid in run_ids:
+        for v in _cio_by_run(Path(db), rid):
+            out[(rid, v["symbol"])] = cio_conclusion(v)
+    return out
+
+
+def with_cio(analysis: dict[str, Any] | None, verdict: dict[str, Any] | None) -> dict[str, Any] | None:
+    """El de la base gana (trae el veto del CRO y el resultado); si no esta, queda el del reporte."""
+    if not analysis or verdict is None:
+        return analysis
+    return {**analysis, "cio": verdict}
+
+
 def _cio_by_run(db: Path, run_id: str) -> list[dict[str, Any]]:
     from ..evaluation.cio_verdicts import by_run
     from ..history.store import open_readonly
@@ -819,6 +839,12 @@ def register_api(app: FastAPI, ctx: PanelContext, build_id: str) -> None:  # noq
                          "status": row["status"], "detail": row["detail"], "decision": decision,
                          "has_report": row["report"] is not None,
                          "analysis": ((row["report"] or {}).get("symbols") or {}).get(rec.hypothesis.symbol)}
+                try:
+                    v = (await asyncio.to_thread(_cio_lookup, ctx.db_paths.get("eval"), {run_id})).get(
+                        (run_id, rec.hypothesis.symbol))
+                except Exception:  # noqa: BLE001
+                    v = None
+                cycle["analysis"] = with_cio(cycle["analysis"], v)
         out["cycle"] = cycle
         out["cycle_url"] = None if not run_id else f"/api/cycles/{run_id}"
         return out
@@ -940,12 +966,24 @@ def register_api(app: FastAPI, ctx: PanelContext, build_id: str) -> None:  # noq
                 cio = await asyncio.to_thread(_cio_by_run, Path(eval_db), run_id)
             except Exception as exc:  # noqa: BLE001 - el veredicto nunca tumba el detalle: se informa
                 notes.append(f"no se pudo leer el veredicto del CIO: {type(exc).__name__}: {exc}"[:300])
+        from ..pipeline.analysis import cio_conclusion
+
+        rep = row.get("report") if isinstance(row, dict) else None
+        if rep and isinstance(rep.get("symbols"), dict):
+            by_sym = {v["symbol"]: cio_conclusion(v) for v in cio}
+            row = {**row, "report": {**rep, "symbols": {s: with_cio(a, by_sym.get(s)) for s, a in rep["symbols"].items()}}}
         return {**cycle_json(row), "report_source": source, "hypotheses": hyps, "notes": notes, "cio_verdicts": cio}
 
     @app.get("/api/analysis/latest")
     async def analysis_latest() -> dict[str, Any]:
         per = _per_symbol_view(ctx)
         last_ran = None if ctx.analysis is None else _cycle_view(ctx.analysis, ran=True)
+        try:
+            cio = await asyncio.to_thread(_cio_lookup, ctx.db_paths.get("eval"),
+                                          {v["run_id"] for v in per.values() if v.get("run_id")})
+        except Exception:  # noqa: BLE001 - sin veredicto el debate se muestra igual (con lo que traiga el reporte)
+            cio = {}
+        per = {s: {**v, "analysis": with_cio(v.get("analysis"), cio.get((v.get("run_id"), s)))} for s, v in per.items()}
         return {"symbols": {s: {**v, "ts_at": iso(v.get("ts_ms"))} for s, v in per.items()},
                 "last_ran": None if last_ran is None else {k: last_ran[k] for k in
                                                            ("run_id", "status", "n_hypotheses", "detail", "decisions")}}

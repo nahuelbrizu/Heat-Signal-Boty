@@ -151,6 +151,11 @@ def run_view(final: dict[str, Any]) -> dict[str, Any]:
         for arg in turn.arguments:
             debate.setdefault(arg.symbol, []).append(
                 {"side": turn.side, "round": turn.round, "strength": arg.strength, "text": arg.argument})
+    cio: dict[str, Any] = {}
+    for d in final.get("cio_decisions") or []:  # CioDecision en vivo; dict si viene de un checkpoint
+        dd = d.model_dump() if hasattr(d, "model_dump") else dict(d)
+        if dd.get("symbol"):
+            cio[dd["symbol"]] = cio_conclusion(dd)
     symbols: dict[str, Any] = {}
     for sym, fs in (final.get("features_by_symbol") or {}).items():
         symbols[sym] = {
@@ -167,6 +172,7 @@ def run_view(final: dict[str, Any]) -> dict[str, Any]:
                 {"confidence": news[sym].confidence, "tone": news[sym].tone, "text": news[sym].news_summary,
                  "material_primary_negative": news[sym].material_primary_negative},
             "debate": debate.get(sym, []),
+            "cio": cio.get(sym),  # tercera parte del debate: el CIO escucha a los dos y decide
             "report": sections.get(sym),
         }
     return {
@@ -174,6 +180,17 @@ def run_view(final: dict[str, Any]) -> dict[str, Any]:
         "title": draft.title if draft else None,
         "summary": draft.summary if draft else None,
         "symbols": symbols,
+    }
+
+
+def cio_conclusion(v: dict[str, Any]) -> dict[str, Any]:
+    """Veredicto del CIO como cierre del debate, para el panel. Acepta un CioDecision (model_dump) o una fila de
+    cio_verdicts (evaluation/cio_verdicts.by_run, que ademas trae el veto del CRO y el resultado)."""
+    return {
+        "postura": v.get("postura"), "peso": v.get("peso"), "decision": v.get("decision"),
+        "strategy_id": v.get("strategy_id"), "direction": v.get("direction"), "razones": list(v.get("razones") or []),
+        "rejection": v.get("cio_rejection", v.get("rejection")), "cro_veto": v.get("cro_veto"),
+        "outcome": v.get("outcome"), "evaluation": v.get("evaluation"),
     }
 
 

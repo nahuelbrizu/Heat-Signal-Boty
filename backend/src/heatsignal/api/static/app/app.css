@@ -218,6 +218,7 @@ svg.viz .grid-l { stroke: var(--line); }
 .debate { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
 .turn { border-radius: 8px; padding: 10px 12px; background: var(--surface-2); border-left: 3px solid var(--line-strong); }
 .turn.bull { border-left-color: var(--buy); } .turn.bear { border-left-color: var(--sell); }
+.turn.cio { grid-column: 1 / -1; border-left-color: var(--accent); background: var(--accent-soft); }
 .verdict { font-size: 15px; font-weight: 700; }
 .bigq { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 10px; font-size: 18px; font-weight: 700; }
 .bigq.ok { background: var(--ok-soft); color: var(--ok); } .bigq.bad { background: var(--bad-soft); color: var(--bad); }

@@ -47,5 +47,6 @@ cpSync(app, tmp, { recursive: true });
 writeFileSync(join(tmp, "package.json"), '{"type": "module"}');
 const mod = await import(pathToFileURL(inViews ? join(tmp, "views", basename(view)) : join(tmp, basename(view))).href);
 const root = new Element("div");
-await mod[exportName](root, { signal: null, every() {}, params: {} });
+await mod[exportName](root, { signal: null, every() {}, params: {}, route: { query: new URLSearchParams() },
+  href: (name, parts = []) => "#/" + [name, ...parts].join("/") });
 console.log(JSON.stringify({ text: root.textContent, tags: [...new Set(created)] }));
