@@ -5,6 +5,7 @@ import {
   kv, pager, field, select, dirSpan, signed, shortId, prose, wilson, rateText, ciBar, chip, isNum, verdictChip, sym as toSym,
 } from "../core.js";
 import { hypTable } from "../hyp-ui.js";
+import { notesCard } from "../notes-ui.js";
 import { symbolAnalysis } from "../analysis-ui.js";
 import { trendChip, alignChip, tfText, trendCuts, sessionText } from "../htf-ui.js";
 import { lessonBox, RULE_TEXT } from "./lecciones.js";
@@ -141,6 +142,7 @@ async function detail(root, ctx, id) {
     pageHead(el("span", {}, dirSpan(h.direction), " ", h.symbol), el("span", { class: "mono small" }, h.hypothesis_id),
       el("span", { class: "row" }, statusChip(HYP_STATUS, h.status), verdictChip(h)), el("a", { href: "#/hipotesis" }, "← Hipótesis")),
     big,
+    notesCard(ctx, "hypothesis", h.hypothesis_id),
     el("div", { class: "grid two", style: { marginTop: "16px" } },
       card("Contra la realidad", "",
         kv([

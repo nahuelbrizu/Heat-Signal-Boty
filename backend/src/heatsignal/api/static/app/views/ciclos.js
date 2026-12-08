@@ -6,6 +6,7 @@ import {
 } from "../core.js";
 import { symbolAnalysis } from "../analysis-ui.js";
 import { hypTable } from "../hyp-ui.js";
+import { notesCard } from "../notes-ui.js";
 import { cioVerdictCard } from "../cio-ui.js";
 
 const LIMIT = 50;
@@ -81,6 +82,7 @@ async function detail(root, ctx, runId) {
       el("span", { class: "row" }, statusChip(CYCLE_STATUS, d.status), chip(int(d.n_hypotheses) + " hipótesis")),
       el("a", { href: "#/ciclos" }, "← Ciclos")),
     d.detail ? el("div", { class: "note " + (d.status === "error" ? "bad" : "") }, prose(d.detail)) : null,
+    notesCard(ctx, "cycle", d.run_id),
     (d.notes || []).map((n) => el("div", { class: "note warn" }, n)),
     d.report_source === "checkpoint" ? el("div", { class: "note info" }, "Razonamiento leído de los checkpoints del grafo (no estaba en el historial de ciclos).") : null,
     rep ? card(rep.title || "Resumen del ciclo", rep.status && rep.status !== "ok" ? chip("reporte: " + rep.status, "warn") : "", rep.summary ? prose(rep.summary) : el("p", { class: "muted" }, "Sin resumen.")) : null,

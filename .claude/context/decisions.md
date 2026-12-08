@@ -23,6 +23,12 @@
 > - Decisiones pendientes: sección `## Abiertas` (cerca del final).
 
 ## Cerradas
+- **Panel editable, etapas 2-5 (2026-12-08).** Actividad en Resumen (api/activity_api.py: servicios y timers
+  systemd con qué es, última corrida, duración, resultado, próxima; línea de tiempo con ciclos y acciones; log por
+  unidad). Estrategias: pausar/reanudar/archivar = evento de estado (paused/archived; el grafo no las instancia) y
+  editar = versión nueva (entry_conditions.version_of, la vieja se archiva, el nombre cambia). Laboratorio: cancelar
+  pendientes (evento error con cancelled) y reenviar/editar = pedido nuevo. Hipótesis y ciclos: solo notas y
+  etiquetas append-only (panel_notes), nunca cambian el resultado. Toda acción con nota va a panel_actions.
 - **Corazonadas + máquina del tiempo (2026-12-08, etapa 1b, timemachine-v1).** Vista `#/corazonadas`: el usuario
   describe una operación (par, dirección, stop %, toma %, horizonte ≤ 48 h, por qué). Se simula con la máquina del
   tiempo (adaptada de trader-timemachine, MIT, a cripto 24/7: velas de 5m de los últimos 60 días de `klines` 1m de
