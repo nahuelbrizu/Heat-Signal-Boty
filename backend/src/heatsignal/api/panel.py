@@ -136,6 +136,7 @@ class PanelContext:
     paperbot_db: Path | None = None  # data/paperbot.sqlite del bot propio de paper trading (lote 3), solo lectura
     hyp_bridge: HypBridgeSources | None = None  # hipotesis de 1h en el Freqtrade de hipotesis (dry-run), solo lectura
     weekly_db: Path | None = None  # heatsignal_eval.sqlite: tabla weekly_reviews (paper/weekly.py), solo lectura
+    manual: Any = None  # paper.manual.ManualSources: operaciones manuales (bot manual + demo de Bybit) y su registro
 
 
 @dataclass

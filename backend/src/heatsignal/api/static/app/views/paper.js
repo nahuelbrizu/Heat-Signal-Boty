@@ -8,6 +8,7 @@ import {
 } from "../core.js";
 import { makeChart, disposeChart, css, signedBars, legend, toChartTime, xyChart } from "../charts.js";
 import { mountHypFt } from "../hyp-ft-ui.js";
+import { mountManual } from "../manual-ui.js";
 import { ftExitsBlock, FT_REASON } from "../exits-ui.js";
 
 const COMP = {
@@ -35,14 +36,17 @@ const pairName = (s) => s ? toSym(s) : DASH;
 export async function mount(root, ctx) {
   const q = ctx.route.query;
   const f = { symbol: q.get("symbol") || "", result: q.get("result") || "", since: q.get("since") || "" };
-  const head = pageHead("Paper trading", "Freqtrade en dry-run de donchian-ensemble-v1 y, abajo, las hipótesis de 1h en una segunda instancia: dinero simulado, precios reales de Binance. Solo lectura.",
+  const head = pageHead("Paper trading", "Freqtrade en dry-run de donchian-ensemble-v1 y, abajo, las hipótesis de 1h en una segunda instancia: dinero simulado, precios reales de Binance. Arriba, tus operaciones manuales (bot manual propio o demo de Bybit) con revisión de riesgo.",
     el("a", { class: "btn", href: ctx.href("paperbot") }, "Bot paper propio →"));
   const top = el("div", {}, loading());
   const demoBox = el("div", {}, loading("Cargando la demo de Bybit…"));
   const cmpBox = el("div", {}, loading("Cargando la comparación con el backtest…"));
   // Segunda instancia de Freqtrade (hipotesis de 1h del grafo): seccion aparte, independiente del bot de Donchian
   const hypBox = el("div", { class: "stack", style: { marginTop: "24px" } }, loading("Cargando las hipótesis en Freqtrade…"));
-  clear(root, head, top, demoBox, cmpBox, hypBox);
+  // Operaciones manuales (2026-12-08): bot manual (dry-run propio) y demo de Bybit, con revision de riesgo
+  const manualBox = el("div", { class: "stack" });
+  clear(root, head, manualBox, top, demoBox, cmpBox, hypBox);
+  mountManual(manualBox, ctx).catch(() => {});
   async function loadDemo() {
     try { clear(demoBox, renderDemo(await api("/api/paper/demo", null, ctx.signal))); } catch (e) {
       const b = errorBox(e, "la demo de Bybit"); if (b) clear(demoBox, b);

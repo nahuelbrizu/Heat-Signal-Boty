@@ -308,9 +308,16 @@ class FtClient:
         data = self.get_ok("status")
         return [t for t in (data or []) if isinstance(t, dict)]
 
-    def forceenter(self, pair: str, side: str, stake: float, tag: str) -> tuple[int, Any]:
-        return self._req("POST", "forceenter", {"pair": pair, "side": side, "stakeamount": stake, "leverage": 1,
+    def forceenter(self, pair: str, side: str, stake: float, tag: str, *, leverage: float = 1) -> tuple[int, Any]:
+        return self._req("POST", "forceenter", {"pair": pair, "side": side, "stakeamount": stake, "leverage": leverage,
                                                 "entry_tag": tag, "ordertype": "market"})
+
+    def forceexit(self, trade_id: int) -> tuple[int, Any]:
+        """Cierre total a mercado (operaciones manuales del panel, paper/manual.py)."""
+        return self._req("POST", "forceexit", {"tradeid": str(trade_id), "ordertype": "market"})
+
+    def trades(self, limit: int = 500) -> tuple[int, Any]:
+        return self._req("GET", f"trades?limit={int(limit)}")
 
 
 def _msg(data: Any) -> str:

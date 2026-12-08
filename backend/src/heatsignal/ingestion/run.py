@@ -148,6 +148,9 @@ class RunConfig:
     ft_demo_db: str = "~/heatsignal/data/freqtrade_bybitdemo.sqlite"
     ft_demo_secrets: str = "~/heatsignal/freqtrade/config.bybitdemo.secrets.json"
     ft_demo_api: str = "http://127.0.0.1:8083"
+    # operaciones manuales del panel: cuarta instancia dry-run (ManualV1); la demo de Bybit es el otro destino
+    ft_manual_api: str = "http://127.0.0.1:18084"
+    ft_manual_secrets: str = "~/heatsignal/freqtrade/config.manual.secrets.json"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> RunConfig:
@@ -239,6 +242,8 @@ class RunConfig:
             ft_demo_db=_opt("HEATSIGNAL_FT_DEMO_DB") or "~/heatsignal/data/freqtrade_bybitdemo.sqlite",
             ft_demo_secrets=_opt("HEATSIGNAL_FT_DEMO_SECRETS") or "~/heatsignal/freqtrade/config.bybitdemo.secrets.json",
             ft_demo_api=env.get("HEATSIGNAL_FT_DEMO_API", "http://127.0.0.1:8083").strip(),
+            ft_manual_api=env.get("HEATSIGNAL_FT_MANUAL_API", "http://127.0.0.1:18084").strip(),
+            ft_manual_secrets=_opt("HEATSIGNAL_FT_MANUAL_SECRETS") or "~/heatsignal/freqtrade/config.manual.secrets.json",
         )
 
     def enabled_exchanges(self) -> list[str]:
@@ -465,6 +470,24 @@ def _htf_provider(cfg: RunConfig) -> Any:
     return HourlyCandleProvider(cfg.history_db, rest=os.environ.get("HEATSIGNAL_HTF_REST", "1").strip() != "0")
 
 
+def _manual_sources(cfg: Any) -> Any:
+    """Destinos de las operaciones manuales del panel (paper/manual.py) y su registro append-only."""
+    from ..paper.manual import BotSpec, ManualSources
+
+    def sec(p: str | None) -> Path | None:
+        return Path(p).expanduser() if p else None
+
+    return ManualSources(
+        log_path=Path(cfg.eval_db).parent / "panel_actions.sqlite",
+        bots={
+            "manual": BotSpec("manual", "Bot manual (paper)", cfg.ft_manual_api or None, sec(cfg.ft_manual_secrets),
+                              can_short=True, shared=False),
+            "demo": BotSpec("demo", "Demo de Bybit", cfg.ft_demo_api or None, sec(cfg.ft_demo_secrets),
+                            can_short=False, shared=True),
+        },
+    )
+
+
 def _macro_db(cfg: RunConfig) -> Path:
     return Path(os.environ.get("HEATSIGNAL_MACRO_DB") or Path(cfg.eval_db).parent / "heatsignal_macro.sqlite")
 
@@ -562,6 +585,7 @@ async def start_panel(
             wallet=cfg.paper_wallet,
         ),
         alerts_db=Path(cfg.eval_db).parent / "alerts.sqlite",
+        manual=_manual_sources(cfg),
         health=health,
         memory=_memory_sink(sinks),
         history=_recorder(sinks),

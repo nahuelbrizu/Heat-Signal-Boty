@@ -1,5 +1,6 @@
 // Monta una vista de la SPA en node con un DOM minimo y un fetch simulado (sin jsdom ni red).
-// uso: node render_mount.mjs <vista.js> <respuesta.json>   -> imprime JSON {text, tags}
+// uso: node render_mount.mjs <vista.js> <respuesta.json> [export]   -> imprime JSON {text, tags}
+// (export: funcion de montaje, `mount` por defecto; el modulo puede estar en app/views/ o en app/)
 // Reusa el DOM minimo de render_view.mjs: lo define antes de importar la vista.
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,16 +35,17 @@ globalThis.getComputedStyle = () => ({ getPropertyValue: () => "#888" });
 globalThis.location = { href: "http://panel/", protocol: "http:", hash: "", origin: "http://panel" };
 globalThis.requestAnimationFrame = (f) => f();
 
-const [view, dataPath] = process.argv.slice(2);
+const [view, dataPath, exportName = "mount"] = process.argv.slice(2);
 const body = readFileSync(dataPath, "utf8");
 globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => JSON.parse(body), text: async () => body,
   headers: { get: () => "application/json" } });
 // copia de app/ con "type": "module": node < 22 no detecta ES modules en archivos .js
-const app = dirname(dirname(view));
+const inViews = basename(dirname(view)) === "views";
+const app = inViews ? dirname(dirname(view)) : dirname(view);
 const tmp = mkdtempSync(join(tmpdir(), "hs-view-"));
 cpSync(app, tmp, { recursive: true });
 writeFileSync(join(tmp, "package.json"), '{"type": "module"}');
-const mod = await import(pathToFileURL(join(tmp, "views", basename(view))).href);
+const mod = await import(pathToFileURL(inViews ? join(tmp, "views", basename(view)) : join(tmp, basename(view))).href);
 const root = new Element("div");
-await mod.mount(root, { signal: null, every() {}, params: {} });
+await mod[exportName](root, { signal: null, every() {}, params: {} });
 console.log(JSON.stringify({ text: root.textContent, tags: [...new Set(created)] }));

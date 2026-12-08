@@ -110,6 +110,15 @@ def wilson(k: int, n: int, z: float = 1.959964) -> list[float] | None:
 # ---- base (solo lectura) ------------------------------------------------------------------------------
 
 
+def without_manual(d: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Separa las operaciones manuales del panel (tag `man:`, paper/manual.py) de las de la estrategia."""
+    trades = d.get("trades", [])
+    manual = [t for t in trades if str(t.get("enter_tag") or "").startswith("man:")]
+    if not manual:
+        return d, []
+    return {**d, "trades": [t for t in trades if t not in manual]}, manual
+
+
 def connect_ro(path: str | Path) -> sqlite3.Connection:
     """Conexion de solo lectura. FileNotFoundError si la base no existe (Freqtrade nunca corrio ahi)."""
     p = Path(path).expanduser()
@@ -322,12 +331,14 @@ def paper_state(d: dict[str, Any], *, api: dict[str, Any] | None = None, wallet_
     """Estado del dry-run para el panel: wallet, abiertas (con PnL no realizado si la API respondio),
     cerradas con PnL, curva de equity por operacion cerrada y resumen por par."""
     now_ms = now_ms or int(time.time() * 1000)
+    d, manual = without_manual(d)
     api = api or {}
     cfg = api.get("show_config") or {}
     bal = api.get("balance") or {}
     live = {t.get("trade_id"): t for t in (api.get("status") or [])}
     start_wallet = _f(bal.get("starting_capital")) or _f(cfg.get("dry_run_wallet")) or wallet_start or DEFAULT_WALLET
-    fl = fills(d)
+    manual_ids = {t["id"] for t in manual}
+    fl = [f for f in fills(d) if f["trade_id"] not in manual_ids]
     fills_by_trade: dict[Any, list[dict[str, Any]]] = {}
     for f in fl:
         fills_by_trade.setdefault(f["trade_id"], []).append(f)
@@ -436,6 +447,10 @@ def paper_state(d: dict[str, Any], *, api: dict[str, Any] | None = None, wallet_
     if len(closed) < SMALL_N:
         notes.append(f"Muestra chica: {len(closed)} operaciones cerradas. Con menos de {SMALL_N} la tasa de acierto y el "
                      "PnL por operacion no permiten sacar conclusiones (mirar el IC).")
+    if manual:
+        m_pnl = sum(t["close_profit_abs"] or 0.0 for t in manual if not t["is_open"])
+        notes.append(f"{len(manual)} operacion(es) manual(es) del panel en esta cuenta quedan FUERA de estas "
+                     f"estadisticas (PnL realizado US${m_pnl:,.2f}); el saldo de la API las incluye.")
     if not api.get("ok"):
         notes.append("La API de Freqtrade no respondio: los datos salen de la base y falta el PnL no realizado "
                      "(precio actual) de las operaciones abiertas." + (f" ({api.get('error')})" if api.get("error") else ""))
@@ -467,13 +482,15 @@ def paper_state(d: dict[str, Any], *, api: dict[str, Any] | None = None, wallet_
         "by_pair": sorted(pairs.values(), key=lambda p: p["symbol"] or ""),
         "exits": freqtrade_exits(strategy or "DonchianEnsembleV1", cfg),
         "exit_reasons": exit_reasons,
+        "manual": {"open": sum(1 for t in manual if t["is_open"]), "closed": sum(1 for t in manual if not t["is_open"]),
+                   "realized": sum(t["close_profit_abs"] or 0.0 for t in manual if not t["is_open"])},
         "notes": notes,
     }
 
 
 def brief(d: dict[str, Any]) -> dict[str, Any]:
-    """Resumen liviano para /api/summary (sin API REST): conteos y PnL realizado."""
-    trades = d.get("trades", [])
+    """Resumen liviano para /api/summary (sin API REST): conteos y PnL realizado (sin las operaciones manuales)."""
+    trades = without_manual(d)[0].get("trades", [])
     closed = [t for t in trades if not t["is_open"]]
     return {
         "open": sum(1 for t in trades if t["is_open"]),
@@ -502,7 +519,8 @@ def demo_vs_dryrun(demo: dict[str, Any], dry: dict[str, Any], *, match_ms: int =
 
     Mide lo que el dry-run no ve: precio de ejecucion (bps; + = peor en la demo), demora, operaciones que hizo uno
     solo (rechazos, minimos, saldo) y la diferencia de PnL. Ojo: son exchanges distintos (Bybit vs Binance): parte de
-    la diferencia de precio es el spread entre exchanges, no slippage."""
+    la diferencia de precio es el spread entre exchanges, no slippage. Las operaciones manuales no se emparejan."""
+    demo, dry = without_manual(demo)[0], without_manual(dry)[0]
     start = demo.get("kv", {}).get("bot_start_time") or min(
         (t["open_ms"] for t in demo.get("trades", []) if t["open_ms"]), default=None)
     dtr = sorted((t for t in demo.get("trades", []) if t["open_ms"]), key=lambda t: t["open_ms"])

@@ -14,10 +14,17 @@ Diferencias con el laboratorio (documentadas, para medir la paridad):
   - Freqtrade ejecuta al open de la vela siguiente (igual que el lab), pero los ajustes de tamano se hacen solo si
     el cambio supera REBALANCE_MIN (5% del capital del par), para no mandar ordenes minusculas.
   - El dry-run no modela slippage (el lab cargaba 2 bps por lado).
+
+Operaciones manuales del panel (2026-12-08, solo en la demo de Bybit): un trade con tag `man:...` no es de la
+estrategia. La estrategia no lo dimensiona (custom_stake_amount respeta el monto pedido), no lo ajusta
+(adjust_trade_position) y no lo cierra por canal (confirm_trade_exit solo deja salir a mano, por el stop/toma del
+tag o por liquidacion). Con los trades de la estrategia todo sigue igual. Mientras un trade manual esta abierto, la
+estrategia no puede entrar en ese par (Freqtrade admite uno por par): el panel lo avisa antes de mandarlo.
 """
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 import numpy as np
@@ -32,6 +39,46 @@ MAX_LEVERAGE = 1.0
 BARS_PER_YEAR = 6 * 365
 N_PAIRS = 7
 REBALANCE_MIN = 0.05
+
+# >>> tag manual: bloque identico en ManualV1.py, DonchianEnsembleV1.py y heatsignal/paper/manual.py (test_manual.py)
+MANUAL_TAG_RE = re.compile(r"^man:([0-9a-f]{8}):([1-9]):([0-9]{1,4}):([0-9]{1,5})$")
+MANUAL_EXIT_STOP = "manual_stop"
+MANUAL_EXIT_TAKE = "manual_toma"
+
+
+def is_manual_tag(tag) -> bool:
+    return bool(tag) and str(tag).startswith("man:")
+
+
+def decode_manual_tag(tag):
+    """'man:1a2b3c4d:2:150:300' -> {'id': '1a2b3c4d', 'leverage': 2, 'stop': 0.015, 'take': 0.03}; None si no es valido.
+
+    stop / take: movimiento del precio desde la entrada (fraccion; 150 bp = 1,5 %). 0 = sin stop / sin toma."""
+    m = MANUAL_TAG_RE.match(str(tag or "").strip())
+    if not m:
+        return None
+    return {"id": m.group(1), "leverage": int(m.group(2)), "stop": int(m.group(3)) / 10_000,
+            "take": int(m.group(4)) / 10_000}
+
+
+def manual_exit_reason(tag, current_profit, leverage):
+    """Stop o toma de una operacion manual. current_profit es el de Freqtrade (sobre el margen: incluye apalancamiento
+    y comisiones); dividido por el apalancamiento da ~ el movimiento del precio a favor."""
+    d = decode_manual_tag(tag)
+    if d is None:
+        return None
+    move = float(current_profit) / max(float(leverage or 1.0), 1.0)
+    if d["stop"] and move <= -d["stop"]:
+        return MANUAL_EXIT_STOP
+    if d["take"] and move >= d["take"]:
+        return MANUAL_EXIT_TAKE
+    return None
+# <<< tag manual
+
+
+# salidas que se aceptan para un trade manual (no la senal de canal de la estrategia)
+MANUAL_OK_EXITS = {"force_exit", "emergency_exit", "liquidation", "stop_loss", "stoploss_on_exchange",
+                   MANUAL_EXIT_STOP, MANUAL_EXIT_TAKE}
 
 
 def donchian_target(df: pd.DataFrame) -> pd.Series:
@@ -91,6 +138,8 @@ class DonchianEnsembleV1(IStrategy):
     def custom_stake_amount(self, pair: str, current_time: datetime, current_rate: float, proposed_stake: float,
                             min_stake: float | None, max_stake: float, leverage: float, entry_tag: str | None,
                             side: str, **kwargs) -> float:
+        if is_manual_tag(entry_tag):  # operacion manual del panel: el monto lo eligio el usuario
+            return float(min(max(proposed_stake, min_stake or 0.0), max_stake))
         stake = self._pair_capital() * self._target_now(pair)
         return float(min(max(stake, min_stake or 0.0), max_stake))
 
@@ -98,6 +147,8 @@ class DonchianEnsembleV1(IStrategy):
                               min_stake: float | None, max_stake: float, current_entry_rate: float,
                               current_exit_rate: float, current_entry_profit: float, current_exit_profit: float,
                               **kwargs):
+        if is_manual_tag(trade.enter_tag):
+            return None  # operacion manual: la estrategia no la toca
         base = self._pair_capital()
         target = self._target_now(trade.pair)
         if target <= 0:
@@ -114,3 +165,15 @@ class DonchianEnsembleV1(IStrategy):
     def leverage(self, pair: str, current_time: datetime, current_rate: float, proposed_leverage: float,
                  max_leverage: float, entry_tag: str | None, side: str, **kwargs) -> float:
         return 1.0
+
+    def custom_exit(self, pair: str, trade: Trade, current_time: datetime, current_rate: float, current_profit: float,
+                    **kwargs):
+        if is_manual_tag(trade.enter_tag):
+            return manual_exit_reason(trade.enter_tag, current_profit, trade.leverage)
+        return None
+
+    def confirm_trade_exit(self, pair: str, trade: Trade, order_type: str, amount: float, rate: float,
+                           time_in_force: str, exit_reason: str, current_time: datetime, **kwargs) -> bool:
+        if is_manual_tag(trade.enter_tag):
+            return exit_reason in MANUAL_OK_EXITS
+        return True

@@ -1,0 +1,31 @@
+# Freqtrade DRY-RUN de las operaciones MANUALES del panel (dinero simulado, precios reales de Binance, sin API keys).
+# CUARTA instancia, separada de los bots de estrategias: estrategia ManualV1 sin senales propias, entra solo por
+# forceenter del panel (heatsignal.paper.manual) y sale a mano (forceexit) o por el stop/toma del tag (custom_exit).
+# Base data/freqtrade_manual.sqlite. API REST solo en 127.0.0.1:18084 (config.manual.secrets.json, generado en la VM
+# con deploy/gen-freqtrade-manual-secrets.sh, fuera de git). Unidad de usuario (VM Lima de la Mac):
+#   cp deploy/heatsignal-freqtrade-manual.service ~/.config/systemd/user/ && systemctl --user daemon-reload \
+#     && systemctl --user enable --now heatsignal-freqtrade-manual
+[Unit]
+Description=HeatSignal Freqtrade dry-run de operaciones manuales del panel (ManualV1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/nahue/heatsignal/freqtrade
+Environment=MALLOC_ARENA_MAX=2
+ExecStart=/home/nahue/freqtrade/.venv/bin/freqtrade trade \
+  -c /home/nahue/heatsignal/freqtrade/config.manual.json \
+  -c /home/nahue/heatsignal/freqtrade/config.manual.secrets.json \
+  --userdir /home/nahue/heatsignal/freqtrade/user_data_manual \
+  --db-url sqlite:////home/nahue/heatsignal/data/freqtrade_manual.sqlite \
+  --logfile /home/nahue/heatsignal/freqtrade/user_data_manual/logs/freqtrade.log
+Restart=always
+RestartSec=30
+# Como el de hipotesis en la Mac (con 500M lo frenaba y lo mataba el OOM)
+MemoryHigh=900M
+MemoryMax=1G
+Nice=5
+
+[Install]
+WantedBy=default.target

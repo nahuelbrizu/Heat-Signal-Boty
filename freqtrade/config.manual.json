@@ -1,0 +1,33 @@
+{
+  "$comment": "HeatSignal - operaciones MANUALES del panel en Freqtrade DRY-RUN (dinero simulado, precios reales de Binance futuros, sin API keys). Cuarta instancia, separada de los bots de estrategias: base data/freqtrade_manual.sqlite, API 127.0.0.1:18084 (en config.manual.secrets.json, generado en la VM con deploy/gen-freqtrade-manual-secrets.sh, fuera de git). La estrategia ManualV1 no opera sola: entra por forceenter del panel (heatsignal.paper.manual) y sale a mano o por el stop/toma del tag.",
+  "strategy": "ManualV1",
+  "dry_run": true,
+  "dry_run_wallet": 10000,
+  "stake_currency": "USDT",
+  "stake_amount": 100,
+  "tradable_balance_ratio": 0.99,
+  "max_open_trades": 7,
+  "trading_mode": "futures",
+  "margin_mode": "isolated",
+  "timeframe": "5m",
+  "force_entry_enable": true,
+  "cancel_open_orders_on_exit": false,
+  "unfilledtimeout": {"entry": 10, "exit": 10, "unit": "minutes"},
+  "entry_pricing": {"price_side": "other", "use_order_book": true, "order_book_top": 1},
+  "exit_pricing": {"price_side": "other", "use_order_book": true, "order_book_top": 1},
+  "order_types": {
+    "entry": "market", "exit": "market", "force_entry": "market", "force_exit": "market",
+    "stoploss": "market", "stoploss_on_exchange": false
+  },
+  "exchange": {
+    "name": "binance",
+    "key": "",
+    "secret": "",
+    "pair_whitelist": ["BTC/USDT:USDT", "SOL/USDT:USDT", "XRP/USDT:USDT", "ETH/USDT:USDT", "XLM/USDT:USDT",
+                       "BNB/USDT:USDT", "TRX/USDT:USDT"]
+  },
+  "pairlists": [{"method": "StaticPairList"}],
+  "bot_name": "heatsignal-manual",
+  "initial_state": "running",
+  "internals": {"process_throttle_secs": 15}
+}

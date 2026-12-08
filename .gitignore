@@ -18,3 +18,7 @@ freqtrade/config.bybitdemo.secrets.json
 freqtrade/user_data_hyp/*
 !freqtrade/user_data_hyp/strategies/
 freqtrade/user_data_hyp/strategies/__pycache__/
+freqtrade/config.manual.secrets.json
+freqtrade/user_data_manual/*
+!freqtrade/user_data_manual/strategies/
+freqtrade/user_data_manual/strategies/__pycache__/

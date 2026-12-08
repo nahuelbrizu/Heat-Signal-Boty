@@ -1952,6 +1952,11 @@ def register_api(app: FastAPI, ctx: PanelContext, build_id: str) -> None:  # noq
     async def intraday_view() -> Any:
         return json_safe(await _paper_cached("intraday", 120.0, _intraday_work))
 
+    # Operaciones manuales y limites de riesgo (2026-12-08): api/manual_api.py
+    from .manual_api import register_manual
+
+    register_manual(app, ctx, json_safe)
+
     # Enviar estrategias del laboratorio al bot (2026-11-19). Se registran ANTES que /api/paperbot/{strategy_id}.
     # Entran como 'seguimiento' (no deciden), "desde hoy", con los parametros que eligio el laboratorio.
     _enroll_lock = asyncio.Lock()

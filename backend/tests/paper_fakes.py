@@ -93,7 +93,7 @@ def make_db(path: Path, trades: list[dict[str, Any]], *, bot_start_ms: int | Non
              realized if is_open else 0.0, None if is_open else close_abs / max_stake if max_stake else None, close_abs,
              cost_basis if is_open else max_stake, max_stake, pos if is_open else 0.0, ft_dt(first[0]),
              None if is_open else ft_dt(t.get("close_ms", last[0])), None if is_open else t.get("exit_reason", "exit_signal"),
-             "DonchianEnsembleV1", "donchian", "FUTURES", 1.0, 0, 0.0, funding, 0.0, 2))
+             "DonchianEnsembleV1", t.get("enter_tag", "donchian"), "FUTURES", 1.0, 0, 0.0, funding, 0.0, 2))
     kv = 0
     for key, ms in (("bot_start_time", bot_start_ms), ("startup_time", startup_ms)):
         if ms is not None:

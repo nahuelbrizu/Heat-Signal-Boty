@@ -18,10 +18,39 @@
 > - En vivo: "Velas de 5m y 15m en vivo".
 > - Recuperación: "Ciclos que fallan o se pierden".
 > - Demo: "Demo de Bybit en vez de la de Binance".
+> - Panel editable: "Operaciones manuales desde el panel", "Velas chicas del día".
 > - Generadas y alertas: "Estrategias generadas por bloques".
 > - Decisiones pendientes: sección `## Abiertas` (cerca del final).
 
 ## Cerradas
+- **Operaciones manuales desde el panel (2026-12-08, etapa 1 de "editar desde la UI").** Pedido del usuario: poder
+  modificar, editar, eliminar y "enviar operaciones" desde cada sección. Decidido (preguntado): (a) "eliminar" =
+  archivar y "editar" una estrategia = versión nueva (regla anti-p-hacking: nada se borra de las estadísticas);
+  hipótesis y ciclos solo notas/etiquetas; (b) operaciones manuales a paper + demo de Bybit, nunca plata real;
+  (c) por etapas: 1 paper/operaciones, 1b corazonadas + máquina del tiempo, después registro de actividad en
+  Resumen, estrategias, laboratorio, hipótesis y ciclos. Diseño de la etapa 1:
+  - **Cuarta instancia de Freqtrade** (`heatsignal-freqtrade-manual`, dry-run, API 127.0.0.1:18084, ManualV1 sin
+    señales): los tres bots existentes no sirven para operar a mano (el de hipótesis rechaza todo lo que no viene del
+    puente; Donchian ajusta y cierra por canal cualquier trade del par y pisa el monto).
+  - **Demo de Bybit**: solo largo, 1x, solo en pares sin posición de la estrategia. DonchianEnsembleV1 ignora los
+    trades con tag `man:` (no los dimensiona, no los ajusta, no los cierra por canal); con los suyos nada cambia.
+    Costo declarado: mientras un manual está abierto la estrategia no puede entrar en ese par.
+  - **Tag** `man:<id8>:<apal>:<stop_bp>:<toma_bp>`, bloque idéntico en ManualV1, Donchian y paper/manual.py (test).
+    Stop y toma los revisa el bot en custom_exit cada 15 s (no son órdenes en el exchange).
+  - **Las manuales quedan fuera de las estadísticas de las estrategias** (paper_state, brief, demo_vs_dryrun) y se
+    declaran en las notas.
+  - **Revisión de riesgo** adaptada de trader-risk / trader-budget (github.com/Jakeschincariol/day-trader-skill, MIT;
+    el pack es de acciones de EE. UU. y bloquea cripto: se reescribió para perps 24/7). Límites por defecto
+    (aceptados): pérdida al stop US$50 por operación y US$150 por día UTC, 5 operaciones por día, ganancia/riesgo
+    mínima 1, stop obligatorio, apalancamiento máx. 3x (manual) / 1x (demo). **Editables desde el panel**: cada cambio
+    es una versión nueva (risk_limits, append-only) y cada operación guarda la versión con que pasó. Cerrar nunca
+    se bloquea. Confirmación en dos pasos (Revisar → Confirmar y enviar).
+  - **Registro de acciones** `data/panel_actions.sqlite` (append-only con triggers): abrir, cerrar y editar límites,
+    aceptadas, rechazadas o con error. Base del futuro registro de actividad en Resumen. `GET /api/actions`.
+- **Velas chicas del día (2026-12-07, intraday-day-v1).** Vista "Velas del día" (`#/velas`, `/api/intraday`): velas
+  de 1m/5m/15m cerradas del día UTC (precio de Binance; flujo, liquidaciones, funding y OI de los 4 exchanges),
+  EMA20/50, RSI14, ATR14, VWAP, POC, flujo por hora, movimientos de todo el mercado, noticias y macro. Descriptivo,
+  sin LLM. Corre en un subproceso con nice (dentro del proceso de ingesta competía por el GIL: 95 s → 23 s).
 - **Estrategias generadas por bloques + alertas de oportunidad (2026-11-21, fase 1 hecha).** Pedido del usuario:
   "haz estrategias de 1hs, de 15 min y 5 min" y "haz que las arme la aplicacion, genera un apartado para que luego de
   hacer todos los analisis genere alertas de posibilidades y de ahi las mandemos o las haga automaticamente los bots".
