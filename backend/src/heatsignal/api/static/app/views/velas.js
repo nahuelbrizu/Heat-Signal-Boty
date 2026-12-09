@@ -1,7 +1,7 @@
 // Velas del día (#/velas): velas de 1m, 5m y 15m CERRADAS del día UTC, con el flujo, las liquidaciones, el funding y
 // el OI de los 4 exchanges, más las noticias del día y el contexto macro (FRED + Polymarket).
 // Fuente: /api/intraday (cache 120 s, intraday-day-v1). Descriptivo: no abre ni cierra hipótesis y no es una señal. Sin LLM.
-import { el, clear, api, errorBox, card, pageHead, loading, chip, table, fixed, price, usd, frac, funding, signedPct, when, timeOnly, int, stat, isNum, extLink, DASH } from "../core.js";
+import { el, clear, api, errorBox, card, pageHead, loading, chip, table, fixed, price, usd, frac, funding, signedPct, when, timeOnly, int, stat, isNum, extLink, DASH, tabs } from "../core.js";
 import { miniCandles } from "./envivo.js";
 
 const ST = { ok: ["ok", "ok"], partial: ["warn", "parcial"], missing: ["bad", "sin datos"] };
@@ -111,7 +111,11 @@ export async function mount(root, ctx) {
           stat("Actualizado", when(d.ts_ms, true), "datos de hasta 2 min")),
         el("p", { class: "small muted" }, d.nota || ""),
         (d.data_gaps || []).length ? el("div", { class: "note warn small" }, d.data_gaps.join(" · ")) : null,
-        overview(d), macroCard(d.macro), ...syms.map(symbolCard), newsCard(d.news || []));
+        tabs("velas", [
+          { id: "mercado", label: "Mercado y macro", nodes: [overview(d), macroCard(d.macro)] },
+          { id: "criptos", label: "Por cripto", badge: syms.length, nodes: syms.map(symbolCard) },
+          { id: "noticias", label: "Noticias", badge: (d.news || []).length, nodes: [newsCard(d.news || [])] },
+        ]));
     } catch (e) { const b = errorBox(e, "las velas del día"); if (b) clear(box, b); }
   }
   await load();

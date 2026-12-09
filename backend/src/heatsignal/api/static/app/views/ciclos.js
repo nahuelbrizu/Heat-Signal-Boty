@@ -2,7 +2,7 @@
 // decisiones, veredicto del CIO (y vetos del CRO), analistas, noticias, debate, reporte del Redactor e hipotesis emitidas.
 import {
   el, clear, api, errorBox, when, ago, int, card, table, pageHead, loading, statusChip, CYCLE_STATUS, OUTCOME, seg, pager, chip,
-  shortId, prose,
+  shortId, prose, tabs,
 } from "../core.js";
 import { symbolAnalysis } from "../analysis-ui.js";
 import { hypTable } from "../hyp-ui.js";
@@ -82,16 +82,19 @@ async function detail(root, ctx, runId) {
       el("span", { class: "row" }, statusChip(CYCLE_STATUS, d.status), chip(int(d.n_hypotheses) + " hipótesis")),
       el("a", { href: "#/ciclos" }, "← Ciclos")),
     d.detail ? el("div", { class: "note " + (d.status === "error" ? "bad" : "") }, prose(d.detail)) : null,
-    notesCard(ctx, "cycle", d.run_id),
     (d.notes || []).map((n) => el("div", { class: "note warn" }, n)),
     d.report_source === "checkpoint" ? el("div", { class: "note info" }, "Razonamiento leído de los checkpoints del grafo (no estaba en el historial de ciclos).") : null,
-    rep ? card(rep.title || "Resumen del ciclo", rep.status && rep.status !== "ok" ? chip("reporte: " + rep.status, "warn") : "", rep.summary ? prose(rep.summary) : el("p", { class: "muted" }, "Sin resumen.")) : null,
-    card("Decisiones", "", table([{ label: "Símbolo" }, { label: "Resultado" }, { label: "Motivo" }, { label: "Estrategia" }],
-      decisions.map((x) => [el("a", { href: ctx.href("mercado", [x.symbol]) }, x.symbol), el("span", { class: "chip " + (OUTCOME[x.outcome] || [""])[0] }, (OUTCOME[x.outcome] || [0, x.outcome])[1]),
-        { v: prose(x.reason || ""), cls: "wrap" }, x.strategy_id ? el("a", { href: ctx.href("estrategias", [x.strategy_id]) }, shortId(x.strategy_id)) : "—"]),
-      { empty: "Este ciclo no registró decisiones.", label: "Decisiones" })),
-    (d.cio_verdicts || []).length ? cioVerdictCard(d.cio_verdicts, ctx.href) : null,
-    rep ? card("Razonamiento por símbolo", "texto generado por el LLM, mostrado tal cual (escapado)", symBox) : null,
-    card("Hipótesis emitidas en este ciclo", "", hypTable(d.hypotheses || [], ctx)),
+    tabs("ciclo", [
+      { id: "resumen", label: "Resumen y decisiones", nodes: [
+        rep ? card(rep.title || "Resumen del ciclo", rep.status && rep.status !== "ok" ? chip("reporte: " + rep.status, "warn") : "", rep.summary ? prose(rep.summary) : el("p", { class: "muted" }, "Sin resumen.")) : null,
+        card("Decisiones", "", table([{ label: "Símbolo" }, { label: "Resultado" }, { label: "Motivo" }, { label: "Estrategia" }],
+          decisions.map((x) => [el("a", { href: ctx.href("mercado", [x.symbol]) }, x.symbol), el("span", { class: "chip " + (OUTCOME[x.outcome] || [""])[0] }, (OUTCOME[x.outcome] || [0, x.outcome])[1]),
+            { v: prose(x.reason || ""), cls: "wrap" }, x.strategy_id ? el("a", { href: ctx.href("estrategias", [x.strategy_id]) }, shortId(x.strategy_id)) : "—"]),
+          { empty: "Este ciclo no registró decisiones.", label: "Decisiones" })),
+        (d.cio_verdicts || []).length ? cioVerdictCard(d.cio_verdicts, ctx.href) : null] },
+      { id: "razonamiento", label: "Razonamiento por símbolo", nodes: [rep ? card("Razonamiento por símbolo", "texto generado por el LLM, mostrado tal cual (escapado)", symBox) : el("p", { class: "empty" }, "Este ciclo no tiene reporte.")] },
+      { id: "hipotesis", label: "Hipótesis", badge: (d.hypotheses || []).length, nodes: [card("Hipótesis emitidas en este ciclo", "", hypTable(d.hypotheses || [], ctx))] },
+      { id: "notas", label: "Notas", nodes: [notesCard(ctx, "cycle", d.run_id)] },
+    ]),
   );
 }
