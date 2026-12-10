@@ -1,0 +1,11 @@
+# Perro guardian de la ingesta (ingestion/watchdog.py): reinicia heatsignal-ingestion si quedo colgada
+# (sin velas nuevas > 10 min o panel sin responder, dos chequeos seguidos). Lo dispara heatsignal-watchdog.timer.
+[Unit]
+Description=HeatSignal perro guardian de la ingesta
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/home/nahue/heatsignal/.env
+Environment=PYTHONPATH=/home/nahue/heatsignal/backend/src
+ExecStart=/home/nahue/heatsignal/backend/.venv/bin/python -m heatsignal.ingestion.watchdog
+TimeoutStartSec=2min

@@ -46,6 +46,7 @@ WHAT: dict[str, str] = {
     "paperbot": "Bot paper propio con las estrategias del laboratorio",
     "research": "Investigación semanal",
     "weekly": "Revisión semanal",
+    "watchdog": "Perro guardián: reinicia la ingesta si se cuelga (sin velas > 10 min o panel mudo, 2 chequeos)",
 }
 
 Runner = Callable[[list[str]], str]
