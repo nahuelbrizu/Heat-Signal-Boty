@@ -956,5 +956,10 @@
 - Gasto: tope semanal común + subtope `HEATSIGNAL_DESK_WEEKLY_USD` (default 1) para no dejar sin LLM al grafo.
 - Solo dinero simulado: nunca se manda a un exchange. Cambiar mandato o reglas = mesa nueva (id con versión).
 - Panel: `#/mesa` (Ranking, una pestaña por mesa, Todas las decisiones, Riesgo y gasto).
-- Pendiente (etapas siguientes): jefe de mesa LLM que reparte capital y resuelve choques; mesas Grafo y Discrecional
-  en el ranking; ejecución en el bot paper por mesa.
+- Jefe de mesa (`jefe-v1`, mismo modelo barato): una llamada por ronda y solo si hay propuestas aprobadas por riesgo.
+  Puede vetar choques (direcciones opuestas en el mismo par), concentración o tesis sin números; no opina de mercado.
+  Si falla, queda lo de riesgo y se anota. Vetos en `desk_runs` como `vetada`.
+- Tus corazonadas entran al ranking como mesa "Discrecional (vos)", misma vara (R).
+- Reparto de capital entre mesas: recién con ≥ 30 resueltas por mesa (antes sería ruido). Pendiente, igual que
+  ejecutar cada mesa en su propio bot paper.
+- Perro guardián (`heatsignal-watchdog.timer`, aprobado por el usuario): reinicia la ingesta si queda colgada.

@@ -48,9 +48,22 @@ def _trade(**kw):
     return J.DeskDecision(**{**base, **kw})
 
 
-def _run(store, hist, agent, desks=("tendencia-v1",), now=NOW):
+def _run(store, hist, agent, desks=("tendencia-v1",), now=NOW, jefe=None):
     return J.run(store, hist, agent_factory=lambda: (agent, "fake-model"), budget=lambda: (True, None), sim_fn=_sim,
-                 now_ms=now, desks=list(desks))
+                 now_ms=now, desks=list(desks), jefe_factory=lambda: (jefe or Jefe(), "fake-jefe"))
+
+
+class Jefe:
+    def __init__(self, veto=()):
+        self.veto, self.calls = set(veto), []
+
+    def invoke(self, msgs):
+        import json as _j
+
+        self.calls.append(msgs)
+        props = _j.loads(msgs[1][1].split("Propuestas de esta ronda:\n")[1].split("\n\nCartera")[0])
+        return J.JefeReview(reviews=[J.JefeItem(desk=p["desk"], approve=p["desk"] not in self.veto, reason="choca")
+                                     for p in props], memo="cartera larga BTC")
 
 
 def test_snapshot_reads_price_flow_and_derivatives(tmp_path):
@@ -134,9 +147,13 @@ def test_api_and_view_render(tmp_path, monkeypatch):
     _run(store, hist, Agent(_trade(thesis="<b>rompe</b> el rango"), J.DeskDecision(action="pasar", thesis="nada")),
          desks=("tendencia-v1", "flujo-v1"))
     app = FastAPI()
-    register_desks(app, SimpleNamespace(db_paths={"history": hist}), lambda x: x)
+    from heatsignal.paper.hunches import HunchStore
+
+    HunchStore(tmp_path / "actions.sqlite")
+    register_desks(app, SimpleNamespace(db_paths={"history": hist}, manual=SimpleNamespace(log_path=tmp_path / "actions.sqlite")),
+                   lambda x: x)
     d = TestClient(app).get("/api/desks").json()
-    assert d["status"] == "ok" and len(d["desks"]) == len(J.DESKS)
+    assert d["status"] == "ok" and len(d["desks"]) == len(J.DESKS) + 1 and d["desks"][-1]["human"]
     tend = next(m for m in d["desks"] if m["id"] == "tendencia-v1")
     assert tend["stats"]["total"] == 1 and tend["counts"]["operó"] == 1
     f = tmp_path / "d.json"
@@ -146,6 +163,31 @@ def test_api_and_view_render(tmp_path, monkeypatch):
                          capture_output=True, text=True, timeout=60)
     assert res.returncode == 0, res.stderr
     text = json.loads(res.stdout)["text"]
-    for want in ("Mesa de traders", "Ranking de mesas", "Tendencia", "Flujo", "<b>rompe</b> el rango", "pasó",
-                 "Agente de riesgo", "dinero simulado"):
+    for want in ("Mesa de traders", "Discrecional (vos)", "Ranking de mesas", "Tendencia", "Flujo", "<b>rompe</b> el rango", "pasó",
+                 "Agente de riesgo", "Jefe de mesa", "dinero simulado"):
         assert want in text, want
+
+
+def test_jefe_vetoes_and_failure_is_declared(tmp_path):
+    hist, store = _hist(tmp_path), J.DeskStore(tmp_path / "desks.sqlite")
+    jefe = Jefe(veto={"reversion-v1"})
+    out = _run(store, hist, Agent(_trade(), _trade(side="short")), desks=("tendencia-v1", "reversion-v1"), jefe=jefe)
+    assert out == {"tendencia-v1": "operó", "reversion-v1": "vetada"} and len(jefe.calls) == 1
+    runs = {r["desk"]: r for r in store.runs()}
+    assert runs["jefe-v1"]["status"] == "revisó" and runs["jefe-v1"]["detail"] == "cartera larga BTC"
+    assert runs["reversion-v1"]["risk"]["jefe"]["reason"] == "choca"
+
+    class Boom:
+        def invoke(self, _m):
+            raise RuntimeError("jefe caido")
+
+    out = _run(store, hist, Agent(_trade()), desks=("flujo-v1",), jefe=Boom())
+    assert out == {"flujo-v1": "operó"}
+    assert any(r["desk"] == "jefe-v1" and r["status"] == "error" and "jefe caido" in r["detail"] for r in store.runs())
+
+
+def test_jefe_not_called_when_nobody_proposes(tmp_path):
+    hist, store = _hist(tmp_path), J.DeskStore(tmp_path / "desks.sqlite")
+    jefe = Jefe()
+    _run(store, hist, Agent(J.DeskDecision(action="pasar", thesis="nada")), jefe=jefe)
+    assert jefe.calls == []

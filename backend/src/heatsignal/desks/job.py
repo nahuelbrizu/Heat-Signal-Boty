@@ -7,7 +7,9 @@ Cada mesa es un agente LLM (modelo barato) con un mandato fijo. En cada corrida 
   2. mira el mercado (bars_1m de los 4 exchanges, ultimas 24 h) y sus propias operaciones,
   3. decide `operar` (una sola por corrida) o `pasar`, con tesis e invalidacion,
   4. el agente de Riesgo (codigo, sin LLM) aprueba o bloquea con motivo,
-  5. si aprueba, se guarda ANTES de saber el resultado con la simulacion de la maquina del tiempo.
+  5. el Jefe de mesa (LLM, una llamada por ronda y solo si hay propuestas) mira la cartera y puede vetar choques o
+     concentracion (no opina de mercado); si falla, queda lo de riesgo y se declara,
+  6. lo aprobado se guarda ANTES de saber el resultado con la simulacion de la maquina del tiempo.
 
 Todo con plata simulada: nunca se manda a un exchange. Todas las decisiones (operar, pasar, bloqueada, sin LLM,
 error) quedan en desk_runs, append-only. Las operaciones viven en <data>/desks.sqlite con el mismo esquema que las
@@ -269,7 +271,21 @@ def prompt(desk: str, snap: dict[str, Any], own: dict[str, Any]) -> list[tuple[s
     return [("system", sys), ("human", user)]
 
 
-def make_agent() -> tuple[Any, str]:
+JEFE = "jefe-v1"
+
+
+class JefeItem(BaseModel):
+    desk: str = Field(description="id de la mesa de la propuesta")
+    approve: bool = Field(description="true = se guarda; false = veto")
+    reason: str = Field(description="por que (max 300 caracteres)")
+
+
+class JefeReview(BaseModel):
+    reviews: list[JefeItem]
+    memo: str = Field(description="lectura de la cartera en 1-3 frases")
+
+
+def _make(schema: Any) -> tuple[Any, str]:
     from ..agents.llm_factory import make_llms
 
     routing = make_llms(source="desk")
@@ -277,12 +293,48 @@ def make_agent() -> tuple[Any, str]:
     models = getattr(cheap, "models", None)
     first = models[0] if models else cheap
     name = getattr(first, "model", None) or getattr(first, "model_name", None) or "cheap"
-    return cheap.with_structured_output(DeskDecision), str(name)
+    return cheap.with_structured_output(schema), str(name)
 
 
-def run_desk(desk: str, store: DeskStore, history_db: str | Path, snap: dict[str, Any], agent: Any, model: str,
-             sim_fn: Any, now_ms: int) -> str:
-    by_desk = store.trades_by_desk()
+def make_agent() -> tuple[Any, str]:
+    return _make(DeskDecision)
+
+
+def make_jefe() -> tuple[Any, str]:
+    return _make(JefeReview)
+
+
+def jefe_prompt(props: list[dict[str, Any]], by_desk: dict[str, list[dict[str, Any]]], now_ms: int) -> list[tuple[str, str]]:
+    book = {DESKS[k]["name"] if k in DESKS else k: _own_summary(v, now_ms) for k, v in by_desk.items()}
+    sys = ("Sos el jefe de la mesa de traders autónomos de HeatSignal (dinero simulado). Las mesas ya propusieron y el "
+           "agente de riesgo aprobó estas operaciones. Tu trabajo es la cartera: vetá una propuesta solo si choca con "
+           "otra (direcciones opuestas en el mismo par, entre propuestas o contra abiertas), si concentra demasiado "
+           "riesgo en una misma dirección del mercado, o si la tesis no usa los números que cita. No vetes por "
+           "opinión de mercado: cada mesa tiene su mandato y se la juzga por su resultado. Respondé una revisión por "
+           "propuesta, en español.")
+    user = ("Propuestas de esta ronda:\n" + json.dumps(props, ensure_ascii=False)
+            + "\n\nCartera actual por mesa:\n" + json.dumps(book, ensure_ascii=False))
+    return [("system", sys), ("human", user)]
+
+
+def jefe_review(props: list[dict[str, Any]], by_desk: dict[str, list[dict[str, Any]]], jefe: Any, store: DeskStore,
+                model: str, now_ms: int) -> dict[str, tuple[bool, str]]:
+    """{desk: (aprueba, motivo)}. Si el jefe falla, aprueba lo que aprobo riesgo y lo declara (nunca en silencio)."""
+    try:
+        r = jefe.invoke(jefe_prompt(props, by_desk, now_ms))
+        if isinstance(r, dict):
+            r = JefeReview(**r)
+        got = {i.desk: (bool(i.approve), i.reason[:300]) for i in r.reviews}
+        out = {p["desk"]: got.get(p["desk"], (True, "el jefe no la revisó: queda lo de riesgo")) for p in props}
+        store.record(JEFE, "revisó", decision=r.model_dump(), model=model, detail=r.memo, now_ms=now_ms)
+        return out
+    except Exception as exc:  # noqa: BLE001 - se declara
+        store.record(JEFE, "error", model=model, detail=f"LLM: {type(exc).__name__}: {exc}"[:600], now_ms=now_ms)
+        return {p["desk"]: (True, "jefe sin respuesta: queda lo aprobado por riesgo") for p in props}
+
+
+def propose(desk: str, store: DeskStore, snap: dict[str, Any], agent: Any, model: str,
+            by_desk: dict[str, list[dict[str, Any]]], now_ms: int) -> tuple[str, Any]:
     own = _own_summary(by_desk.get(desk, []), now_ms)
     try:
         d = agent.invoke(prompt(desk, snap, own))
@@ -290,15 +342,21 @@ def run_desk(desk: str, store: DeskStore, history_db: str | Path, snap: dict[str
             d = DeskDecision(**d)
     except Exception as exc:  # noqa: BLE001 - se declara
         store.record(desk, "error", model=model, detail=f"LLM: {type(exc).__name__}: {exc}"[:600], now_ms=now_ms)
-        return "error"
+        return "error", None
     dec = d.model_dump()
     if d.action == "pasar":
         store.record(desk, "pasó", decision=dec, model=model, now_ms=now_ms)
-        return "pasó"
+        return "pasó", None
     risk = risk_check(desk, d, by_desk, snap, now_ms)
     if not risk["ok"]:
         store.record(desk, "bloqueada", decision=dec, risk=risk, model=model, now_ms=now_ms)
-        return "bloqueada"
+        return "bloqueada", None
+    return "propuesta", (d, risk)
+
+
+def place(desk: str, d: DeskDecision, risk: dict[str, Any], store: DeskStore, history_db: str | Path, model: str,
+          sim_fn: Any, now_ms: int) -> str:
+    dec = d.model_dump()
     try:
         sim = sim_fn(history_db, {"symbol": d.symbol, "side": d.side, "stop_pct": d.stop_pct, "take_pct": d.take_pct,
                                   "horizon_h": d.horizon_h}, now_ms)
@@ -312,7 +370,8 @@ def run_desk(desk: str, store: DeskStore, history_db: str | Path, snap: dict[str
 
 
 def run(store: DeskStore, history_db: str | Path, *, agent_factory: Any = make_agent, budget: Any = desk_budget,
-        sim_fn: Any = None, now_ms: int | None = None, desks: list[str] | None = None) -> dict[str, str]:
+        sim_fn: Any = None, now_ms: int | None = None, desks: list[str] | None = None,
+        jefe_factory: Any = make_jefe) -> dict[str, str]:
     from ..paper.hunches import run_sim
 
     now_ms = now_ms or int(time.time() * 1000)
@@ -331,7 +390,31 @@ def run(store: DeskStore, history_db: str | Path, *, agent_factory: Any = make_a
             store.record(k, "sin_llm", detail=f"{type(exc).__name__}: {exc}"[:600], now_ms=now_ms)
         return {k: "sin_llm" for k in desks}
     snap = snapshot(history_db, now_ms)
-    return {k: run_desk(k, store, history_db, snap, agent, model, sim_fn, now_ms) for k in desks}
+    by_desk = store.trades_by_desk()
+    out: dict[str, str] = {}
+    pend: dict[str, tuple[DeskDecision, dict[str, Any]]] = {}
+    for k in desks:
+        out[k], p = propose(k, store, snap, agent, model, by_desk, now_ms)
+        if p:
+            pend[k] = p
+    if not pend:
+        return out
+    props = [{"desk": k, "mesa": DESKS[k]["name"], **d.model_dump()} for k, (d, _r) in pend.items()]
+    try:
+        jefe, jmodel = jefe_factory()
+        verdicts = jefe_review(props, by_desk, jefe, store, jmodel, now_ms)
+    except Exception as exc:  # noqa: BLE001 - se declara
+        store.record(JEFE, "sin_llm", detail=f"{type(exc).__name__}: {exc}"[:600], now_ms=now_ms)
+        verdicts = {k: (True, "jefe sin LLM: queda lo aprobado por riesgo") for k in pend}
+    for k, (d, risk) in pend.items():
+        ok_j, why_j = verdicts[k]
+        risk = {**risk, "jefe": {"approve": ok_j, "reason": why_j}}
+        if not ok_j:
+            store.record(k, "vetada", decision=d.model_dump(), risk=risk, model=model, detail=why_j, now_ms=now_ms)
+            out[k] = "vetada"
+        else:
+            out[k] = place(k, d, risk, store, history_db, model, sim_fn, now_ms)
+    return out
 
 
 def default_db() -> Path:

@@ -40,7 +40,23 @@ def register_desks(app: FastAPI, ctx: Any, json_safe: Any) -> None:
                           "sum_r": round(sum(h["outcome"]["r"] for h in mine if h["outcome"] and h["outcome"]["r"] is not None), 2),
                           "trades": mine[:50], "last_run": dr[0] if dr else None,
                           "counts": {s: sum(1 for r in dr if r["status"] == s)
-                                     for s in ("operó", "pasó", "bloqueada", "sin_llm", "error")}})
+                                     for s in ("operó", "pasó", "bloqueada", "vetada", "sin_llm", "error")}})
+        man = getattr(ctx, "manual", None)
+        if man is not None:
+            try:
+                from ..paper.hunches import HunchStore
+
+                hs = HunchStore(man.log_path)
+                if hist:
+                    hs.resolve_due(hist)
+                mine = hs.list(limit=5000)
+                desks.append({"id": "discrecional", "name": "Discrecional (vos)", "human": True,
+                              "mandate": "Tus corazonadas: las cargás vos en #/corazonadas y se miden con la misma vara (R, guardadas antes del resultado).",
+                              "stats": stats(mine), "trades": mine[:50], "last_run": None,
+                              "sum_r": round(sum(h["outcome"]["r"] for h in mine if h["outcome"] and h["outcome"]["r"] is not None), 2),
+                              "counts": {s: 0 for s in ("operó", "pasó", "bloqueada", "vetada", "sin_llm", "error")}})
+            except Exception as exc:  # noqa: BLE001 - se declara
+                gaps.append(f"corazonadas no disponibles: {type(exc).__name__}")
         budget: dict[str, Any] = {"cap_usd": float(os.environ.get("HEATSIGNAL_DESK_WEEKLY_USD", "1"))}
         try:
             from ..agents.spend import budget_state
@@ -50,7 +66,8 @@ def register_desks(app: FastAPI, ctx: Any, json_safe: Any) -> None:
                           total_used_usd=round(b.spent_usd, 4), total_limit_usd=b.limit_usd, reason=b.reason)
         except Exception as exc:  # noqa: BLE001 - se declara
             gaps.append(f"gasto de LLM no disponible: {type(exc).__name__}")
-        return {"status": "ok", "model_id": J.MODEL_ID, "desks": desks, "runs": runs, "rules": J.RISK,
+        jr = [r for r in runs if r["desk"] == J.JEFE]
+        return {"jefe": {"id": J.JEFE, "last": jr[0] if jr else None, "n": len(jr)}, "status": "ok", "model_id": J.MODEL_ID, "desks": desks, "runs": runs, "rules": J.RISK,
                 "budget": budget, "data_gaps": gaps}
 
     @app.get("/api/desks")
