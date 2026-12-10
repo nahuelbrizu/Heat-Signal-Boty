@@ -1,0 +1,15 @@
+# Mesa de traders autonomos (desks/job.py): cada mesa es un agente LLM barato que decide operar o pasar; un agente
+# de riesgo (codigo) aprueba o bloquea. Solo dinero simulado: nunca manda ordenes a un exchange.
+# Gasto: tope semanal comun + subtope HEATSIGNAL_DESK_WEEKLY_USD (default 1). Lo dispara heatsignal-desks.timer.
+[Unit]
+Description=HeatSignal mesa de traders autonomos (paper)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/nahue/heatsignal/backend
+EnvironmentFile=-/home/nahue/heatsignal/.env
+Environment=PYTHONPATH=/home/nahue/heatsignal/backend/src
+ExecStart=/usr/bin/nice -n 10 /home/nahue/heatsignal/backend/.venv/bin/python -m heatsignal.desks.job
+TimeoutStartSec=20min
+MemoryMax=500M

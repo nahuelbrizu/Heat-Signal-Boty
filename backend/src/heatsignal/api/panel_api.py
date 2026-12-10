@@ -2096,6 +2096,10 @@ def register_api(app: FastAPI, ctx: PanelContext, build_id: str) -> None:  # noq
     from .notes_api import register_notes
 
     register_notes(app, ctx, action_body)
+    # Mesa de traders autonomos (2026-12-09): api/desks_api.py
+    from .desks_api import register_desks
+
+    register_desks(app, ctx, json_safe)
 
     # Enviar estrategias del laboratorio al bot (2026-11-19). Se registran ANTES que /api/paperbot/{strategy_id}.
     # Entran como 'seguimiento' (no deciden), "desde hoy", con los parametros que eligio el laboratorio.

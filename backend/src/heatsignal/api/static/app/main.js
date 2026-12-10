@@ -17,6 +17,7 @@ const VIEWS = {
   velas: { title: "Velas del día", mod: "velas" },
   oportunidades: { title: "Oportunidades", mod: "oportunidades" },
   corazonadas: { title: "Corazonadas", mod: "corazonadas" },
+  mesa: { title: "Mesa de traders", mod: "mesa" },
   ciclos: { title: "Ciclos", mod: "ciclos" },
   estrategias: { title: "Estrategias", mod: "estrategias" },
   hipotesis: { title: "Hipótesis", mod: "hipotesis" },

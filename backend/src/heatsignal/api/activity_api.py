@@ -33,6 +33,7 @@ WHAT: dict[str, str] = {
     "freqtrade-bybitdemo": "La misma estrategia en la demo de Bybit (fondos ficticios)",
     "freqtrade-hyp": "Freqtrade paper de las hipótesis de 1h del grafo",
     "freqtrade-manual": "Freqtrade paper de tus operaciones manuales",
+    "desks": "Mesa de traders autónomos: agentes LLM que operan en paper, con agente de riesgo",
     "eval": "Resuelve las hipótesis vencidas contra el precio real",
     "alerts": "Alertas de oportunidad de las estrategias",
     "archive": "Archiva lo viejo en Drive (almacenamiento por niveles)",

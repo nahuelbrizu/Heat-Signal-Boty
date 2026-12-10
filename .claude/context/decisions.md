@@ -944,3 +944,17 @@
   un VACUUM completo si hay ~2× la base libre y la deja en `auto_vacuum=INCREMENTAL`; si no alcanza, lo borrado se
   reusa dentro de la base y el uso proyectado lo descuenta. Respaldo completo semanal: `heatsignal-backup.timer`
   (domingo 03:00 UTC, `deploy/backup-vm.sh`, ahora no arranca sin espacio).
+
+## 2026-12-09 — Mesa de traders autónomos (desk-v1)
+- Pedido: "necesitamos hacer un departamento de traders" y "todo tiene que ser llevado a cabo por agentes autónomos".
+- 4 mesas, cada una un agente LLM barato (Haiku vía `make_llms(source="desk")`) con mandato fijo: Tendencia, Reversión,
+  Flujo, Sesiones. Cada 2 h (`heatsignal-desks.timer`, :07 UTC) deciden `operar` (una) o `pasar` con tesis e invalidación.
+- Agente de riesgo = código (sin LLM): rangos de stop/toma/horizonte, máx. 2 abiertas por mesa, un par a la vez,
+  3 por par entre mesas, precio fresco, pausa automática con ≤ −6 R en las últimas 20 (mín. 10).
+- Las operaciones se guardan antes del resultado con la máquina del tiempo y se resuelven con velas de 1m (mismo
+  esquema que las corazonadas, en `data/desks.sqlite`, separado). Todas las decisiones en `desk_runs`, append-only.
+- Gasto: tope semanal común + subtope `HEATSIGNAL_DESK_WEEKLY_USD` (default 1) para no dejar sin LLM al grafo.
+- Solo dinero simulado: nunca se manda a un exchange. Cambiar mandato o reglas = mesa nueva (id con versión).
+- Panel: `#/mesa` (Ranking, una pestaña por mesa, Todas las decisiones, Riesgo y gasto).
+- Pendiente (etapas siguientes): jefe de mesa LLM que reparte capital y resuelve choques; mesas Grafo y Discrecional
+  en el ranking; ejecución en el bot paper por mesa.

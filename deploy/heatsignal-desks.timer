@@ -1,0 +1,9 @@
+[Unit]
+Description=HeatSignal mesa de traders cada 2 horas
+
+[Timer]
+OnCalendar=*-*-* 00/2:07:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
