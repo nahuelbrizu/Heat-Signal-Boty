@@ -5,6 +5,7 @@ import {
   el, clear, api, errorBox, card, table, chip, stat, loading, pageHead, when, int, fixed, price, usd, isNum, rateText,
   ciBar, DASH, tabs,
 } from "../core.js";
+import { hunchChart } from "../tradechart.js";
 
 const ST = { "operó": "ok", "pasó": "", bloqueada: "warn", vetada: "bad", "revisó": "info", sin_llm: "warn", error: "bad" };
 const OUT = { toma: ["ok", "tocó la toma"], stop: ["bad", "tocó el stop"], vencida: ["", "venció"], sin_datos: ["warn", "sin datos"] };
@@ -23,14 +24,15 @@ function runRow(r, names) {
 const RUN_COLS = [{ label: "Hora" }, { label: "Mesa" }, { label: "Decisión" }, { label: "Par" }, { label: "Stop / toma · horiz." },
   { label: "Tesis" }, { label: "Riesgo / detalle" }];
 
-function tradeTable(trades) {
+function tradeTable(trades, ctx) {
   return table([{ label: "Abierta" }, { label: "Par" }, { label: "Dir." }, { label: "Entrada", cls: "num" }, { label: "Stop / toma" },
     { label: "Vence" }, { label: "Resultado" }, { label: "Tesis" }],
   trades.map((h) => {
     const o = h.outcome, [k, t] = o ? (OUT[o.outcome] || ["", o.outcome]) : ["info", "abierta"];
     return [when(h.ts_ms), el("b", {}, h.symbol), dirChip(h.side), price(h.entry), fixed(h.stop_pct, 2) + " % / " + fixed(h.take_pct, 2) + " %",
       when(h.due_ms), el("span", {}, chip(t, k), o && isNum(o.r) ? " " + rTxt(o.r) : ""), { v: el("span", { class: "small" }, h.reason || DASH), cls: "wrap" }];
-  }), { empty: "Esta mesa todavía no operó.", scroll: true });
+  }), { empty: "Esta mesa todavía no operó.", scroll: true,
+    detail: ctx ? (i) => hunchChart(ctx, trades[i]) : undefined });
 }
 
 function ranking(d) {
@@ -45,14 +47,14 @@ function ranking(d) {
     el("div", { class: "note small" }, "Con menos de 30 operaciones resueltas por mesa no se puede decir si alguna tiene ventaja: el ranking es descriptivo."));
 }
 
-function deskPanel(m, runs, names) {
+function deskPanel(m, runs, names, ctx) {
   return [card(m.name, chip(m.id, "info"), el("p", {}, m.mandate),
     el("div", { class: "stats" },
       stat("Resueltas", int(m.stats.resolved), int(m.stats.pending) + " abiertas"),
       stat("Aciertan", m.stats.resolved ? rateText(m.stats.wins, m.stats.resolved, m.stats.ci95) : DASH, "acierto = R > 0"),
       stat("R total", rTxt(m.sum_r), isNum(m.stats.avg_r) ? "medio " + fixed(m.stats.avg_r, 3) : "sin resueltas")),
     m.stats.resolved ? ciBar(m.stats.rate, m.stats.ci95) : null),
-  card("Operaciones", "guardadas antes del resultado; se resuelven con velas reales de 1m", tradeTable(m.trades)),
+  card("Operaciones", "guardadas antes del resultado; se resuelven con velas reales de 1m", tradeTable(m.trades, ctx)),
   m.human ? null : card("Decisiones de la mesa", "", table(RUN_COLS, runs.filter((r) => r.desk === m.id).slice(0, 40).map((r) => runRow(r, names)),
     { empty: "Sin decisiones todavía.", scroll: true }))];
 }
@@ -88,7 +90,7 @@ function render(d, ctx) {
     (d.data_gaps || []).length ? el("div", { class: "note warn small" }, d.data_gaps.join(" · ")) : null,
     tabs("mesa", [
       { id: "ranking", label: "Ranking", nodes: [ranking(d)] },
-      ...d.desks.map((m) => ({ id: m.id, label: m.name, badge: m.stats.pending || "", nodes: deskPanel(m, d.runs, names) })),
+      ...d.desks.map((m) => ({ id: m.id, label: m.name, badge: m.stats.pending || "", nodes: deskPanel(m, d.runs, names, ctx) })),
       { id: "decisiones", label: "Todas las decisiones", nodes: [card("Decisiones", "operar, pasar, bloqueada, sin LLM o error: todas quedan",
         table(RUN_COLS, d.runs.slice(0, 120).map((r) => runRow(r, names)), { empty: "Sin decisiones todavía.", scroll: true }))] },
       { id: "riesgo", label: "Jefe, riesgo y gasto", nodes: riskCard(d) },

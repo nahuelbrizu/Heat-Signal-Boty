@@ -11,6 +11,7 @@ existe en esa RAM. Escucha en 127.0.0.1: se abre con un tunel SSH, nunca se expo
                        ultimas 50 hipotesis, noticias, historia, laboratorio. Pesado: preferir /api/summary
     GET /api/features  FeatureSet calculado AHORA desde la ventana (lo mismo que veria el grafo)
     GET /api/klines    velas de Binance pedidas en el momento y no guardadas (`api/klines.py`)
+    GET /api/candles/window  velas de la ventana de un trade/hipotesis, con su contexto (`api/window.py`)
     GET /static/lightweight-charts.js   lightweight-charts 4.2.0 (TradingView, Apache 2.0) servido local, sin CDN
     GET /static/app/...                 JS/CSS propios de la SPA (solo .js/.css/.svg de static/app/)
     GET /health        healthcheck
@@ -100,6 +101,7 @@ from ..ingestion.health import HealthRegistry
 from ..pipeline.analysis import AnalysisLoop
 from ..storage.memory import MemoryWindowSink
 from .klines import INTERVALS, MAX_LIMIT, KlinesError, fetch_klines
+from .window import padded_window, window_candles
 
 _HTML_PATH = Path(__file__).with_name("panel.html")
 _CHARTS_JS = Path(__file__).with_name("static") / "lightweight-charts.standalone.production.js"
@@ -481,6 +483,36 @@ def create_panel_app(ctx: PanelContext) -> FastAPI:
         except KlinesError as exc:
             raise HTTPException(status_code=502, detail=f"Binance: {exc}") from exc
         return {"symbol": symbol, "interval": interval, "source": "binance-futures-last", "candles": candles}
+
+    @app.get("/api/candles/window")
+    async def candles_window(
+        symbol: str,
+        start_ms: int = Query(..., description="Apertura de la posicion (ms UTC)"),
+        end_ms: int = Query(..., description="Cierre de la posicion (ms UTC); exclusivo"),
+        interval: str | None = Query(None, description="Fuerza el intervalo; sin el lo elige el lapso"),
+    ) -> dict[str, Any]:
+        """Velas de la ventana en que paso un trade o una hipotesis, con contexto a los dos lados.
+
+        El rango que llega es el de la posicion (entrada a salida); el ensanchado lo hace el servidor para que
+        todas las vistas del panel muestren el mismo contexto sin repetir la cuenta en cada una.
+        """
+        allowed = {to_binance_symbol(s) for s in ctx.config.get("symbols", [])}
+        if to_binance_symbol(symbol) not in allowed:
+            raise HTTPException(status_code=400, detail=f"simbolo no configurado: {symbol!r}")
+        if interval is not None and interval not in INTERVALS:
+            raise HTTPException(status_code=400, detail=f"interval debe ser uno de {list(INTERVALS)}")
+        if end_ms <= start_ms:
+            raise HTTPException(status_code=400, detail="end_ms tiene que ser mayor que start_ms")
+        desde, hasta = padded_window(start_ms, end_ms)
+        try:
+            out = await window_candles(
+                symbol, desde, hasta, interval=interval,
+                history_db=None if ctx.history is None else ctx.history.store.path,
+                http_get=ctx.http_get,
+            )
+        except KlinesError as exc:
+            raise HTTPException(status_code=502, detail=f"Binance: {exc}") from exc
+        return {"symbol": symbol, "trade_start_ms": start_ms, "trade_end_ms": end_ms, **out}
 
     from .panel_api import register_api
 

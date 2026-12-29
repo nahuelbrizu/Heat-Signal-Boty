@@ -8,6 +8,7 @@ import {
   el, clear, api, apiPost, errorBox, when, int, num, frac, price, card, table, pageHead, loading, chip, kv, stat, isNum,
   signedFrac, rateText, sym as toSym, DASH, fixed, tabs
 } from "../core.js";
+import { tradeChart } from "../tradechart.js";
 import { css, signedBars, legend, xyChart } from "../charts.js";
 import { exitChips, exitRows, reasonBars, motivoChip, MOTIVO } from "../exits-ui.js";
 
@@ -356,7 +357,8 @@ export function sltpBlock(x) {
     { label: "Nivel tocado", cls: "n" }, { label: "Motivo" }, { label: "En el nivel", cls: "n", title: "retorno de precio hasta el nivel, antes de costos; el fill real es el open de la vela siguiente" }],
   (x.cerradas || []).map((t) => [el("b", {}, toSym(t.symbol)), el("span", { class: "small mono" }, t.slot), sideEl(t), when(t.entry_ms), when(t.exit_ms), price(t.ref_price),
     price(t.nivel_tocado), chip(t.motivo === "stop" ? "stop" : "objetivo", t.motivo === "stop" ? "bad" : "ok"), sFrac(t.ret_nivel)]),
-  { empty: "Ninguna cerrada todavía.", label: "Operaciones cerradas con SL/TP", scroll: true });
+  { empty: "Ninguna cerrada todavía.", label: "Operaciones cerradas con SL/TP", scroll: true,
+    detail: (i) => sltpChart(ctx, (x.cerradas || [])[i]) });
   const m = x.por_motivo || {}, n = (m.stop || 0) + (m.objetivo || 0);
   return el("div", { class: "stack" },
     el("div", { class: "note info" }, el("b", {}, "SL/TP obligatorio. "), x.nota || ""),
@@ -473,7 +475,8 @@ export function renderDetail(d) {
   trades.map((t) => [el("b", {}, toSym(t.symbol)), el("span", { class: t.direction === "long" ? "buy" : "sell" }, t.direction === "long" ? "▲ long" : "▼ short"),
     when(t.entry_ms), when(t.exit_ms), price(t.entry_price), price(t.exit_price), sMoney(t.pnl_price), sMoney(t.funding),
     money((t.fees || 0) + (t.slippage || 0)), sMoney(t.pnl_net), motivoChip(t.motivo)]),
-  { empty: "Ningún trade cerrado todavía.", label: "Trades cerrados", scroll: true });
+  { empty: "Ningún trade cerrado todavía.", label: "Trades cerrados", scroll: true,
+    detail: (i) => botTradeChart(ctx, trades[i]) });
 
   const orders = d.orders || [];
   const orTable = table([{ label: "Fill" }, { label: "Decisión" }, { label: "Símbolo" }, { label: "Peso", cls: "n" }, { label: "Precio", cls: "n" },
@@ -526,4 +529,28 @@ export function renderDetail(d) {
         el("p", { class: "small muted" }, "Fill al open de la vela 1m siguiente a la decisión (convención del laboratorio). ",
           "“Re-sincronización”, “inicio” y “después de hueco” son órdenes que llevan la posición al objetivo de la regla fuera de una señal: se marcan para separarlas en la comparación con el backtest.")),
       el("div", {}, el("h3", {}, "Funding"), fTable)));
+}
+
+/** Grafico de una operacion cerrada con stop/objetivo del bot, con los dos niveles declarados al abrir. */
+function sltpChart(ctx, t) {
+  if (!t || !isNum(t.entry_ms)) return null;
+  return tradeChart(ctx, {
+    symbol: t.symbol, direction: t.side > 0 ? "LONG" : "SHORT",
+    entryMs: t.entry_ms, entryPrice: t.ref_price,
+    exitMs: t.exit_ms, exitPrice: t.nivel_tocado,
+    pnlPct: isNum(t.ret_nivel) ? t.ret_nivel * 100 : null,
+    win: t.motivo === "objetivo" ? true : t.motivo === "stop" ? false : null,
+    levels: [{ price: t.sl, title: "stop", color: "--sell" }, { price: t.tp, title: "objetivo", color: "--buy" }],
+  }, { label: "Gráfico de la operación" }).node;
+}
+
+/** Grafico de un trade cerrado del bot paper. */
+function botTradeChart(ctx, t) {
+  if (!t || !isNum(t.entry_ms)) return null;
+  return tradeChart(ctx, {
+    symbol: t.symbol, direction: t.direction,
+    entryMs: t.entry_ms, entryPrice: t.entry_price,
+    exitMs: t.exit_ms, exitPrice: t.exit_price,
+    win: isNum(t.pnl_net) ? t.pnl_net > 0 : null,
+  }, { label: "Gráfico del trade" }).node;
 }

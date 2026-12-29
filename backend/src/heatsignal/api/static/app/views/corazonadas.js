@@ -5,6 +5,7 @@ import {
   el, clear, api, apiPost, errorBox, card, table, chip, stat, field, select, loading, pageHead, when, int, fixed, price,
   usd, frac, isNum, rateText, ciBar, DASH,
 } from "../core.js";
+import { hunchChart } from "../tradechart.js";
 
 const SYMS = ["BTC-USDT", "ETH-USDT", "SOL-USDT", "XRP-USDT", "BNB-USDT", "XLM-USDT", "TRX-USDT"];
 const OUT = { toma: ["ok", "tocó la toma"], stop: ["bad", "tocó el stop"], vencida: ["", "venció"], sin_datos: ["warn", "sin datos"] };
@@ -106,7 +107,8 @@ function listCard(ctx, d, reload) {
         when(h.due_ms), el("span", { class: "small" }, (h.sim.verdict || [""])[0].split(":")[0]),
         el("span", {}, chip(t, k), o && isNum(o.r) ? " R " + fixed(o.r, 2) : ""), el("span", { class: "small" }, h.reason || DASH),
         sendCell(ctx, h, reload)];
-    }), { empty: "Todavía no guardaste ninguna.", scroll: true }));
+    }), { empty: "Todavía no guardaste ninguna.", scroll: true,
+      detail: (i) => hunchChart(ctx, d.items[i]) }));
 }
 
 export async function mount(root, ctx) {

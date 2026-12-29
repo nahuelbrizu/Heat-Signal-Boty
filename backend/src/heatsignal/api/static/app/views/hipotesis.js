@@ -10,6 +10,7 @@ import { symbolAnalysis } from "../analysis-ui.js";
 import { trendChip, alignChip, tfText, trendCuts, sessionText } from "../htf-ui.js";
 import { lessonBox, RULE_TEXT } from "./lecciones.js";
 import { excursionCard, excursionSummaryCard } from "../exits-ui.js";
+import { tradeChartCard } from "../tradechart.js";
 
 export async function mount(root, ctx) {
   if (ctx.route.parts[0]) return detail(root, ctx, ctx.route.parts[0]);
@@ -143,6 +144,7 @@ async function detail(root, ctx, id) {
       el("span", { class: "row" }, statusChip(HYP_STATUS, h.status), verdictChip(h)), el("a", { href: "#/hipotesis" }, "← Hipótesis")),
     big,
     "§datos",
+    hypChart(ctx, h),
     el("div", { class: "grid two" },
       card("Contra la realidad", "",
         kv([
@@ -189,4 +191,24 @@ async function detail(root, ctx, id) {
     "§notas",
     notesCard(ctx, "hypothesis", h.hypothesis_id),
   ], [["datos", "Datos y resultado"], ["recorrido", "Recorrido y lección"], ["contexto", "Estrategia y ciclo"], ["notas", "Notas"]]));
+}
+
+/** Grafico de la ventana de la hipotesis. Entra al emitirse y sale al vencer el horizonte: sale por tiempo,
+ *  sin stop ni objetivo, asi que la ventana es [creada, vence) y no depende de cuando corrio la resolucion. */
+function hypChart(ctx, h) {
+  if (!isNum(h.created_ms) || !isNum(h.due_ms)) return null;
+  const cerrada = h.status === "resolved" || h.status === "expired_no_data";
+  return tradeChartCard(ctx, {
+    symbol: h.symbol,
+    direction: h.direction,
+    entryMs: h.created_ms,
+    entryPrice: h.entry_price,
+    exitMs: cerrada ? h.due_ms : null,
+    exitPrice: h.exit_price,
+    pnlPct: h.pnl_pct,
+    win: h.win,
+  }, {
+    aside: cerrada ? "entrada al emitirse, salida al vencer el horizonte" : "posición todavía abierta: la ventana llega hasta ahora",
+    label: "Gráfico de la hipótesis",
+  }).node;
 }

@@ -165,6 +165,10 @@ tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover { background: var(--surface-2); }
 td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 td { white-space: nowrap; }
+/* Fila desplegable de una tabla (grafico de la operacion): ocupa todo el ancho y no hereda el nowrap. */
+tbody tr.detail > td { white-space: normal; padding: 10px; background: var(--surface-2); }
+tbody tr.detail:hover { background: var(--surface-2); }
+tbody tr.detail .chart { height: 260px; }
 td.wrap { white-space: normal; min-width: 240px; max-width: 560px; }
 svg.viz.cal { max-width: 760px; }
 tr.clickable { cursor: pointer; }

@@ -6,6 +6,7 @@ import {
   el, clear, api, errorBox, when, int, num, fixed, frac, price, dur, card, table, pageHead, loading, chip, kv, stat, isNum,
   signedFrac, field, select, wilson, rateText, ciBar, sym as toSym, parseMs, extLink, DASH, tabs
 } from "../core.js";
+import { tradeChart } from "../tradechart.js";
 import { makeChart, disposeChart, css, signedBars, legend, toChartTime, xyChart } from "../charts.js";
 import { mountHypFt } from "../hyp-ft-ui.js";
 import { mountManual } from "../manual-ui.js";
@@ -229,7 +230,8 @@ function renderPaper(p, f, ctx, charts) {
       rows.map((c) => [el("b", {}, pairName(c.symbol)), when(c.open_ms), when(c.close_ms), dur(c.duration_s), price(c.open_rate), price(c.close_rate),
         money(c.max_stake_amount), int(c.adjustments), sMoney(c.pnl), isNum(c.pnl_ratio) ? signedFrac(c.pnl_ratio, 2) : DASH, money(c.fees),
         sMoney(c.funding), c.exit_reason ? chip(FT_REASON[c.exit_reason] || c.exit_reason, c.exit_reason === "stop_loss" ? "bad" : "", c.exit_reason) : DASH]),
-      { empty: closed.length ? "Ninguna operación cerrada con esos filtros." : "Todavía no se cerró ninguna operación.", label: "Operaciones cerradas", scroll: true }));
+      { empty: closed.length ? "Ninguna operación cerrada con esos filtros." : "Todavía no se cerró ninguna operación.", label: "Operaciones cerradas", scroll: true,
+        detail: (i) => ftTradeChart(ctx, rows[i]) }));
 
   // por par
   const pairs = p.by_pair || [];
@@ -359,4 +361,16 @@ function historyBlock(hist) {
     pts.length >= 2 ? el("div", { style: { maxWidth: "640px", marginTop: "10px" } }, xyChart({ series: [{ name: "diferencia", color: css("--s1"), points: pts }],
       xFmt: (v) => new Date(v).toLocaleDateString("es-AR"), yFmt: (v) => money(v, true), yLabel: "paper − backtest (US$)", height: 220, ariaLabel: "Diferencia paper − backtest por corrida" })) : null,
     el("p", { class: "small muted" }, "Cada corrida es acumulada desde el inicio del paper; la diferencia entre filas es lo que pasó esa semana."));
+}
+
+/** Grafico de una operacion de Freqtrade (dry-run o demo), con sus ajustes de posicion. */
+export function ftTradeChart(ctx, c) {
+  if (!c || !isNum(c.open_ms)) return null;
+  return tradeChart(ctx, {
+    symbol: c.symbol, direction: c.direction,
+    entryMs: c.open_ms, entryPrice: c.open_rate,
+    exitMs: c.close_ms, exitPrice: c.close_rate,
+    pnlPct: isNum(c.pnl_ratio) ? c.pnl_ratio * 100 : null,
+    win: c.win, fills: c.fills,
+  }, { label: "Gráfico de la operación" }).node;
 }

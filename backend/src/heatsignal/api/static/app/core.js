@@ -238,13 +238,18 @@ export function card(title, hint, ...body) {
 /**
  * Tabla accesible con scroll propio.
  * cols: [{label, cls, title}] ; rows: [[celda | {v, cls}]] ; opts: {caption, empty, onRow(i), rowLabel(i)}
+ *
+ * `opts.detail(i)` -> nodo: agrega una columna de despliegue y, debajo de cada fila, una fila oculta con ese
+ * nodo, construida recien al abrirla y una sola vez. Lo usa el grafico de cada operacion: armarlo para las
+ * 200 filas de golpe pediria 200 ventanas de velas. `opts.detailLabel` cambia el titulo de esa columna.
  */
 export function table(cols, rows, opts = {}) {
+  const todas = opts.detail ? [...cols, { label: opts.detailLabel || "Gráfico", cls: "n" }] : cols;
   const t = el("table", {},
     opts.caption ? el("caption", {}, opts.caption) : null,
-    el("thead", {}, el("tr", {}, cols.map((c) => el("th", { scope: "col", class: c.cls, title: c.title }, c.label)))));
+    el("thead", {}, el("tr", {}, todas.map((c) => el("th", { scope: "col", class: c.cls, title: c.title }, c.label)))));
   const tb = el("tbody");
-  if (!rows.length) tb.append(el("tr", {}, el("td", { colspan: cols.length, class: "empty" }, opts.empty || "Sin datos.")));
+  if (!rows.length) tb.append(el("tr", {}, el("td", { colspan: todas.length, class: "empty" }, opts.empty || "Sin datos.")));
   rows.forEach((r, i) => {
     const tr = el("tr", opts.onRow ? { class: "clickable" } : {});
     r.forEach((cell, j) => {
@@ -253,6 +258,21 @@ export function table(cols, rows, opts = {}) {
     });
     if (opts.onRow) tr.addEventListener("click", (ev) => { if (!ev.target.closest("a,button,input,select")) opts.onRow(i); });
     tb.append(tr);
+    if (opts.detail) {
+      const hueco = el("td", { colspan: todas.length });
+      const fila = el("tr", { class: "detail", hidden: "" }, hueco);
+      let armado = false;
+      const btn = el("button", { class: "btn small", type: "button", "aria-expanded": "false",
+        title: "Ver el gráfico de esta operación", onclick: () => {
+          const abrir = fila.hasAttribute("hidden");
+          if (abrir && !armado) { armado = true; const n = opts.detail(i); if (n) hueco.append(n); }
+          if (abrir) fila.removeAttribute("hidden"); else fila.setAttribute("hidden", "");
+          btn.setAttribute("aria-expanded", String(abrir));
+          btn.textContent = abrir ? "Ocultar" : "Ver";
+        } }, "Ver");
+      tr.append(el("td", { class: "n" }, btn));
+      tb.append(fila);
+    }
   });
   t.append(tb);
   return el("div", { class: "table-wrap" + (opts.scroll ? " scroll" : ""), tabindex: "0", role: "region", "aria-label": opts.label || opts.caption || "tabla" }, t);

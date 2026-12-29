@@ -114,6 +114,121 @@ async def test_klines_passthrough_validates_and_reports_upstream_errors(tmp_path
     assert len(calls) == 2  # lo invalido no llega a Binance
 
 
+def test_pick_interval_keeps_the_window_readable_at_any_span() -> None:
+    """El intervalo sale del lapso, no de quien mira: una hipotesis de minutos y un trade de meses tienen que
+    verse con una cantidad parecida de velas."""
+    from heatsignal.api.klines import INTERVAL_MS, MAX_LIMIT, pick_interval
+
+    assert pick_interval(15 * 60_000) == "1m"          # 15 min: lo mas fino que hay
+    assert pick_interval(4 * 3_600_000) == "1m"        # 4 h -> 240 velas
+    assert pick_interval(24 * 3_600_000) == "5m"       # 1 dia -> 288
+    assert pick_interval(7 * 86_400_000) == "1h"       # 1 semana -> 168
+    assert pick_interval(90 * 86_400_000) == "1d"      # 3 meses -> 90
+    # Ningun lapso razonable pide mas velas de las que Binance manda de una.
+    for dias in (1, 7, 30, 180, 365, 365 * 5):
+        span = dias * 86_400_000
+        assert span / INTERVAL_MS[pick_interval(span)] <= MAX_LIMIT
+    assert pick_interval(0) == "1m" and pick_interval(-5) == "1m"
+
+
+async def test_candles_window_pads_the_trade_and_drops_candles_outside_it(tmp_path) -> None:
+    """La ventana que llega es la de la posicion; el servidor la ensancha y descarta la vela que Binance agrega
+    por contener a `endTime` (si no, el grafico se estira mas alla del final de la ventana)."""
+    from heatsignal.api.window import PAD_FRACTION
+
+    inicio, fin = 1_792_000_000_000, 1_792_000_000_000 + 4 * 3_600_000  # 4 h
+    calls: list[str] = []
+
+    def fake_get(url: str, timeout_s: float) -> tuple[int, bytes]:
+        calls.append(url)
+        pedido = int(re.search(r"startTime=(\d+)", url).group(1))
+        dentro = pedido + 60_000
+        fuera = pedido - 60_000  # anterior al inicio: tiene que quedar afuera
+        fila = '[{t},"1.0","2.0","0.5","1.5","10",0,"0",1,"0","0","0"]'
+        return 200, ("[" + fila.format(t=fuera) + "," + fila.format(t=dentro) + "]").encode()
+
+    ctx = await _ctx(tmp_path, with_analysis=False)
+    ctx.http_get = fake_get
+    client = _client(ctx)
+
+    r = await client.get("/api/candles/window", params={"symbol": "SOL-USDT", "start_ms": inicio, "end_ms": fin})
+    assert r.status_code == 200
+    body = r.json()
+    pad = int((fin - inicio) * PAD_FRACTION)
+    assert body["start_ms"] == inicio - pad and body["end_ms"] == fin + pad
+    assert body["trade_start_ms"] == inicio and body["trade_end_ms"] == fin
+    assert body["interval"] == "5m"  # 4 h + contexto = 6,8 h: con 1m serian 408 velas, ilegibles
+    assert body["source"] == "binance-futures-last"
+    assert [c["t"] for c in body["candles"]] == [(inicio - pad + 60_000) // 1000]  # la anterior al inicio se descarto
+    assert f"startTime={inicio - pad}" in calls[0] and f"endTime={fin + pad - 1}" in calls[0]
+
+
+async def test_candles_window_rejects_bad_input_without_calling_binance(tmp_path) -> None:
+    calls: list[str] = []
+
+    def fake_get(url: str, timeout_s: float) -> tuple[int, bytes]:
+        calls.append(url)
+        return 503, b"mantenimiento"
+
+    ctx = await _ctx(tmp_path, with_analysis=False)
+    ctx.http_get = fake_get
+    client = _client(ctx)
+    ok = {"symbol": "SOL-USDT", "start_ms": 1_792_000_000_000, "end_ms": 1_792_000_060_000}
+
+    assert (await client.get("/api/candles/window", params={**ok, "symbol": "ETHUSDT"})).status_code == 400
+    assert (await client.get("/api/candles/window", params={**ok, "interval": "3m"})).status_code == 400
+    assert (await client.get("/api/candles/window", params={**ok, "end_ms": ok["start_ms"]})).status_code == 400
+    assert (await client.get("/api/candles/window", params={"symbol": "SOL-USDT"})).status_code == 422
+    assert not calls, "lo invalido no tiene que llegar a Binance"
+    assert (await client.get("/api/candles/window", params=ok)).status_code == 502  # Binance caido se propaga
+
+
+async def test_window_candles_prefers_our_own_minutes_and_derives_the_interval(tmp_path) -> None:
+    """Con las velas de 1m propias completas no se llama a Binance, y 5m sale de agrupar esas 1m."""
+    from heatsignal.api.window import SOURCE_LOCAL, SOURCE_REST, window_candles
+    from heatsignal.history.klines import EXCHANGE, internal_symbol
+    from heatsignal.history.store import HistoryStore
+
+    inicio = 1_792_000_000_000 - 1_792_000_000_000 % 300_000  # alineado a un bloque de 5m
+    minutos = 60
+    fin = inicio + minutos * 60_000
+    ahora = fin + 10 * 60_000  # la ventana entera ya es pasado
+
+    store = HistoryStore(tmp_path / "hist.sqlite")
+    store.add_klines([
+        (EXCHANGE, internal_symbol("SOL-USDT"), "1m", inicio + i * 60_000,
+         10.0 + i, 10.0 + i + 0.5, 10.0 + i - 0.5, 10.0 + i + 0.2, 1.0, 1.0, 1, 1.0)
+        for i in range(minutos)
+    ])
+
+    def boom(url: str, timeout_s: float) -> tuple[int, bytes]:
+        raise AssertionError("no tendria que llamar a Binance: las velas propias estan completas")
+
+    r = await window_candles("SOL-USDT", inicio, fin, history_db=tmp_path / "hist.sqlite",
+                             interval="5m", http_get=boom, now_ms=ahora)
+    assert r["source"] == SOURCE_LOCAL and r["interval"] == "5m"
+    assert len(r["candles"]) == minutos // 5
+    primera = r["candles"][0]
+    assert primera["t"] == inicio // 1000
+    assert primera["o"] == 10.0                      # apertura del primer minuto del bloque
+    assert primera["c"] == 10.0 + 4 + 0.2            # cierre del quinto
+    assert primera["h"] == 10.0 + 4 + 0.5            # maximo del bloque
+    assert primera["l"] == 10.0 - 0.5                # minimo del bloque
+
+    # Si falta un minuto de la ventana ya pasada no se dibuja con huecos: se cae al REST.
+    def fake_get(url: str, timeout_s: float) -> tuple[int, bytes]:
+        return 200, b'[[1792108800000,"1.0","2.0","0.5","1.5","10",0,"0",1,"0","0","0"]]'
+
+    r2 = await window_candles("SOL-USDT", inicio, fin + 60_000, history_db=tmp_path / "hist.sqlite",
+                              interval="5m", http_get=fake_get, now_ms=ahora)
+    assert r2["source"] == SOURCE_REST
+
+    # Un simbolo que no se graba tampoco tiene velas propias.
+    r3 = await window_candles("BTC-USDT", inicio, fin, history_db=tmp_path / "hist.sqlite",
+                              interval="5m", http_get=fake_get, now_ms=ahora)
+    assert r3["source"] == SOURCE_REST
+
+
 async def test_charts_library_is_served_locally(tmp_path) -> None:
     client = _client(await _ctx(tmp_path, with_analysis=False))
     r = await client.get("/static/lightweight-charts.js")
