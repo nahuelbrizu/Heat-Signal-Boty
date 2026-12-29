@@ -97,3 +97,25 @@ async def test_graph_skips_llm_when_budget_says_no(tmp_path) -> None:
     loop2 = AnalysisLoop(memory, [SYM], reg, graph_runner=runner, clock_ms=clock, budget_check=broken)
     res2 = await loop2.run_cycle()
     assert res2.status == "no_llm" and "no se pudo leer el gasto" in res2.detail and calls == []
+
+
+def test_by_day_shows_the_weekday_gaps_that_a_lost_cycle_leaves(tmp_path, monkeypatch) -> None:
+    """Un dia habil en cero es un ciclo perdido; un fin de semana en cero es la regla. by_day distingue los dos."""
+    monkeypatch.setenv("HEATSIGNAL_LLM_DAYS", "0-4")
+    led = S.SpendLedger(tmp_path / "spend.sqlite")
+    now = datetime(2026, 12, 27, 12, tzinfo=timezone.utc)  # domingo
+    jue = datetime(2026, 12, 17, 14, tzinfo=timezone.utc)  # jueves: ultima llamada real del corte
+    led.add("graph", "claude-haiku-5-5", 1_000, 100, ts_ms=int(jue.timestamp() * 1000))
+
+    dias = led.by_day(11, now=now)
+    assert [d["day"] for d in dias][0] == "2026-12-17" and [d["day"] for d in dias][-1] == "2026-12-27"
+    assert dias[0]["calls"] == 1 and sum(d["calls"] for d in dias[1:]) == 0
+    assert [d["day"] for d in dias if not d["llm_day"]] == ["2026-12-19", "2026-12-20", "2026-12-26", "2026-12-27"]
+    # viernes 18 y lunes 21 a viernes 25: seis dias habiles cerrados sin una sola llamada
+    perdidos = [d["day"] for d in dias if d["llm_day"] and not d["today"] and not d["calls"]]
+    assert perdidos == ["2026-12-18", "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25"]
+    assert [d["today"] for d in dias] == [False] * 10 + [True]
+
+    ultima = led.last_call()
+    assert ultima is not None and ultima["ts_ms"] == int(jue.timestamp() * 1000) and ultima["source"] == "graph"
+    assert S.SpendLedger(tmp_path / "vacia.sqlite").last_call() is None

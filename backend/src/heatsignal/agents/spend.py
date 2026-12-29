@@ -127,6 +127,41 @@ class SpendLedger:
         by = {s: round(v or 0.0, 6) for s, v in rows}
         return round(sum(by.values()), 6), by
 
+    def last_call(self) -> dict[str, Any] | None:
+        """Ultima llamada anotada. Sin esto el panel no distingue "hoy no toca" de "hace dias que no llama"."""
+        with self._conn() as c:
+            row = c.execute("SELECT ts_ms, source, model, cost_usd FROM llm_spend ORDER BY ts_ms DESC LIMIT 1").fetchone()
+        if row is None:
+            return None
+        return {"ts_ms": row[0], "source": row[1], "model": row[2], "cost_usd": round(row[3] or 0.0, 6)}
+
+    def by_day(self, days: int = 10, now: datetime | None = None) -> list[dict[str, Any]]:
+        """Llamadas y gasto por dia UTC, del mas viejo al mas nuevo, CON los dias en cero.
+
+        Los dias en cero son el dato: un dia habil sin una sola llamada es un ciclo perdido, y sin la fila el
+        hueco no se ve (el 2026-12-27 el grafo llevaba 10 dias sin llamar y el panel no lo decia).
+        """
+        now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        first = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        with self._conn() as c:
+            rows = c.execute("SELECT ts_ms, cost_usd FROM llm_spend WHERE ts_ms >= ?",
+                             (int(first.timestamp() * 1000),)).fetchall()
+        buckets: dict[str, list[float]] = {}
+        for ts, cost in rows:
+            day = datetime.fromtimestamp(ts / 1000, timezone.utc).strftime("%Y-%m-%d")
+            b = buckets.setdefault(day, [0.0, 0.0])
+            b[0] += 1
+            b[1] += cost or 0.0
+        allowed = allowed_days()
+        out: list[dict[str, Any]] = []
+        for i in range(days):
+            d = first + timedelta(days=i)
+            n, usd = buckets.get(d.strftime("%Y-%m-%d"), [0.0, 0.0])
+            out.append({"day": d.strftime("%Y-%m-%d"), "weekday": DAY_NAMES[d.weekday()],
+                        "llm_day": d.weekday() in allowed, "calls": int(n), "cost_usd": round(usd, 6),
+                        "today": d.date() == now.date()})
+        return out
+
 
 @dataclass
 class BudgetState:

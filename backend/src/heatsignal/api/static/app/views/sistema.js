@@ -31,6 +31,116 @@ function runtimeCard(rt) {
         Object.entries(ep).map(([k, x]) => [el("span", { class: "mono small" }, k), int(x.n), ms(x.p50_ms), ms(x.p99_ms), ms(x.max_ms)]), { label: "Endpoints" })));
 }
 
+// LLM: si esta llamando y, si no, por que. El dato que importa son las llamadas por dia: un dia habil en cero
+// es un ciclo perdido, y eso no se nota mirando el estado del ultimo ciclo (un sabado "no_llm" es lo normal).
+const LLM_CHIP = { ok: ["ok", "funcionando"], pausado: ["warn", "en pausa"], enfriamiento: ["warn", "en enfriamiento"],
+  cortado: ["bad", "cortado"], sin_key: ["bad", "sin key"], key_rechazada: ["bad", "key rechazada"],
+  fallando: ["bad", "fallando"], apagado: ["warn", "apagado"] };
+// Estado de cada key contra su proveedor (agents/llm_probe.py). "ok" dice que la key autentica, no que haya credito.
+const KEY_CHIP = { ok: ["ok", "acepta"], rechazada: ["bad", "rechaza"], sin_key: ["warn", "no cargada"],
+  sin_respuesta: ["warn", "sin respuesta"] };
+
+function keysTable(l) {
+  const pr = (l.probe && l.probe.providers) || null;
+  if (!pr) return el("p", { class: "small muted" }, l.probe && l.probe.error
+    ? "No se pudo probar las keys: " + l.probe.error
+    : "Probando las keys contra cada proveedor… aparece en el próximo refresco.");
+  return el("div", {},
+    table([{ label: "Proveedor" }, { label: "Key" }, { label: "HTTP", cls: "n" }, { label: "Respuesta" }],
+      Object.entries(pr).map(([n, x]) => {
+        const [cls, txt] = KEY_CHIP[x.estado] || ["warn", x.estado || "—"];
+        return [n, chip(txt, cls), { v: x.http == null ? "—" : String(x.http), cls: "n" }, { v: prose(x.detalle || ""), cls: "wrap" }];
+      }), { label: "Keys" }),
+    el("p", { class: "small muted", style: { marginTop: "6px" } },
+      "Se consulta el listado de modelos de cada proveedor, que no gasta tokens. Un «acepta» dice que la key es "
+      + "válida, no que quede crédito: eso se ve recién cuando corre una llamada. Medido hace "
+      + dur(l.probe.age_s) + "."));
+}
+
+function llmCard(l, ctx) {
+  if (!l) return null;
+  const v = l.verdict || {}, b = l.budget || {}, lc = l.last_call, cyc = l.last_cycle;
+  const [cls, txt] = LLM_CHIP[v.estado] || ["warn", v.estado || "—"];
+  const dias = l.by_day || [];
+  const gasto = isNum(b.spent_usd) && isNum(b.limit_usd)
+    ? "US$" + b.spent_usd.toFixed(2) + " de US$" + b.limit_usd.toFixed(2) : "—";
+  const pct = isNum(b.spent_usd) && b.limit_usd ? b.spent_usd / b.limit_usd : 0;
+  return card("LLM del grafo", chip(txt, cls),
+    el("p", { class: v.estado === "ok" ? "note" : v.estado === "cortado" || v.estado === "sin_key" ? "note bad" : "note warn" },
+      prose(v.detalle || "")),
+    el("div", { class: "stats" },
+      stat("Última llamada", lc ? ago(lc.ts_ms) : "nunca",
+        lc ? (lc.model || "—") + " · " + (lc.source || "—") : "no hay gasto anotado",
+        lc && lc.age_s > 3 * 86400 ? "bad-t" : ""),
+      stat("Días hábiles seguidos sin llamar", int(l.dias_sin_llamar), "hasta hoy; el historial, en la tabla",
+        l.dias_sin_llamar ? "bad-t" : ""),
+      stat("Gasto de la semana", gasto, "desde el lunes 00:00 UTC · días " + (b.days || "—"),
+        pct >= 1 ? "bad-t" : pct >= 0.8 ? "warn-t" : ""),
+      stat("Proveedores", (l.providers || []).join(" → ") || "—",
+        "key Anthropic " + (l.keys && l.keys.anthropic ? "cargada" : "NO cargada")
+        + " · Gemini " + (l.keys && l.keys.google ? "cargada" : "NO cargada")
+        + ((l.keys_rechazadas || []).length ? " · rechazadas: " + l.keys_rechazadas.join(", ") : ""),
+        (l.keys_rechazadas || []).length || (l.keys && !l.keys.anthropic && !l.keys.google) ? "bad-t" : "")),
+    dias.length ? table([{ label: "Día (UTC)" }, { label: "Llamadas", cls: "n" }, { label: "Gasto", cls: "n" }, { label: "" }],
+      dias.slice().reverse().map((d) => {
+        const falta = d.llm_day && !d.today && !d.calls;
+        return [el("span", { class: falta ? "bad-t" : d.llm_day ? "" : "muted" }, d.day + " " + d.weekday),
+          { v: int(d.calls), cls: "n " + (falta ? "bad-t" : "") },
+          { v: d.cost_usd ? "US$" + d.cost_usd.toFixed(4) : "—", cls: "n" },
+          d.today ? chip("hoy", "") : falta ? chip("ciclo perdido", "bad") : d.llm_day ? "" : el("span", { class: "muted small" }, "fin de semana")];
+      }), { label: "Llamadas por día" }) : null,
+    Object.keys(l.cooldowns || {}).length
+      ? table([{ label: "Modelo en enfriamiento" }, { label: "Motivo" }, { label: "Vuelve en", cls: "n" }],
+        Object.entries(l.cooldowns).map(([m, x]) => [el("span", { class: "mono small" }, m), prose(x.motivo || ""), dur(x.segundos)]),
+        { label: "Enfriamientos" })
+      : null,
+    (l.errores || []).length
+      ? el("div", { style: { marginTop: "10px" } },
+        el("h3", { style: { marginBottom: "6px" } }, "Ciclos que murieron por el LLM"),
+        table([{ label: "Causa" }, { label: "Veces", cls: "n" }, { label: "Última" }, { label: "Ciclo" }, { label: "Error" }],
+          l.errores.map((e) => [e.causa, { v: int(e.n), cls: "n" },
+            el("span", { title: when(e.ultimo_ms, true) }, ago(e.ultimo_ms)),
+            el("a", { href: ctx.href("ciclos", [e.run_id]) }, e.run_id),
+            { v: prose(e.detalle || ""), cls: "wrap" }]), { label: "Errores del LLM" }),
+        el("p", { class: "small muted", style: { marginTop: "6px" } },
+          "Una llamada que falla no anota gasto, así que esos días figuran con 0 llamadas igual que si no se "
+          + "hubiera intentado. Por eso se miran acá y no en la tabla de arriba."))
+      : null,
+    keysTable(l),
+    cyc ? el("p", { class: "small muted", style: { marginTop: "8px" } },
+      "Último ciclo " + cyc.status + " hace " + dur(cyc.age_s) + (cyc.detail ? ": " + cyc.detail : "")) : null,
+    l.error ? el("p", { class: "small bad-t" }, prose(l.error)) : null);
+}
+
+// Salud de servicios y bots (ops/salud.py). Un episodio por problema: se abre cuando aparece y se cierra solo.
+const SEV = { caido: ["bad", "caído"], trabado: ["bad", "trabado"], degradado: ["warn", "degradado"] };
+
+function saludCard(sa) {
+  if (!sa) return null;
+  if (!sa.vigilando) return card("Servicios y bots", chip("sin vigilancia", "warn"),
+    el("p", { class: "note warn" }, prose("Nadie está revisando los servicios: " + (sa.motivo || "") + ". "
+      + "Hasta que corra, una caída no se va a avisar sola.")));
+  const ab = sa.abiertos || [], rec = (sa.recientes || []).filter((r) => r.cerrado_ms);
+  const [cls, txt] = ab.length ? (SEV[sa.peor] || ["bad", sa.peor]) : ["ok", "todo bien"];
+  return card("Servicios y bots", chip(ab.length ? ab.length + " con problemas · " + txt : txt, cls),
+    ab.length
+      ? table([{ label: "Unidad" }, { label: "Estado" }, { label: "Desde" }, { label: "Detalle" }],
+        ab.map((p) => {
+          const [c, t] = SEV[p.severidad] || ["warn", p.severidad];
+          return [el("span", { class: "mono small" }, p.unidad.replace(/\.service$/, "")), chip(t, c),
+            ago(p.abierto_ms), { v: prose(p.que + (p.detalle ? " — " + p.detalle : "")), cls: "wrap" }];
+        }), { label: "Problemas abiertos" })
+      : el("p", { class: "note" }, "Ningún servicio ni bot con problemas."),
+    sa.ultima_revision_ms || sa.db_modificada_ms
+      ? el("p", { class: "small muted", style: { marginTop: "8px" } },
+        "Última revisión " + ago(sa.ultima_revision_ms || sa.db_modificada_ms) + " · se revisa cada 5 min.") : null,
+    rec.length ? el("details", { style: { marginTop: "8px" } }, el("summary", { class: "small muted" },
+      "Ya resueltos (" + rec.length + ")"),
+      table([{ label: "Unidad" }, { label: "Qué pasó" }, { label: "Empezó" }, { label: "Duró" }],
+        rec.map((r) => [el("span", { class: "mono small" }, r.unidad.replace(/\.service$/, "")), r.que,
+          when(r.abierto_ms), dur((r.cerrado_ms - r.abierto_ms) / 1000)]), { label: "Resueltos" })) : null);
+}
+
 export async function mount(root, ctx) {
   const body = el("div", {}, loading()), storeBox = el("div");
   clear(root, pageHead("Sistema", "Operación del proceso de ingesta en la VM (solo lectura)."), tabs("sistema", [
@@ -59,6 +169,8 @@ export async function mount(root, ctx) {
           dk && isNum(dk.used_pct) && isNum(dk.threshold_pct) ? (dk.used_pct >= dk.threshold_pct ? "bad-t" : dk.used_pct >= dk.threshold_pct - 5 ? "warn-t" : "") : used !== null && used > 0.85 ? "bad-t" : ""),
         stat("Último backup", ex && ex.last_upload && ex.last_upload.ts_ms ? ago(ex.last_upload.ts_ms) : "nunca", ex && ex.last_upload && ex.last_upload.remote ? "a " + ex.last_upload.remote : ""),
         stat("Build del panel", el("span", { class: "mono" }, s.build), "cambia con cada reinicio: la página se recarga sola")),
+      saludCard(s.salud),
+      llmCard(s.llm, ctx),
       card("Errores recientes", nErr ? chip(nErr + " fuentes con problemas", "bad") : chip("sin errores", "ok"),
         nErr ? el("div", { class: "stack" },
           (er.workers_down || []).length ? el("div", { class: "note bad" }, "Exchanges sin datos: " + er.workers_down.join(", ")) : null,

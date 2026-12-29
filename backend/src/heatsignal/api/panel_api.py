@@ -2477,7 +2477,10 @@ def register_api(app: FastAPI, ctx: PanelContext, build_id: str) -> None:  # noq
 
         export = None
         if ctx.history is not None:
+            # Con el cache frio _history_summary devuelve None (stale-while-revalidate): la pagina Sistema no se
+            # cae por eso, muestra la exportacion vacia y la trae el refresco siguiente.
             hist = await _history_summary(ctx)
+            hot = {} if hist is None else hist[1]
             upload = Path(ctx.history.store.path).parent / "last_upload.json"
             try:
                 last_upload = json.loads(upload.read_text()) if upload.is_file() else None
@@ -2485,8 +2488,8 @@ def register_api(app: FastAPI, ctx: PanelContext, build_id: str) -> None:  # noq
                 last_upload = {"error": "last_upload.json ilegible"}
             if isinstance(last_upload, dict) and "ts_ms" in last_upload:
                 last_upload["ts_at"] = iso(last_upload["ts_ms"])
-            export = {"last_export_day": hist[1].get("last_export_day"), "export_days": hist[1].get("export_days"),
-                      "last_upload": last_upload}
+            export = {"last_export_day": hot.get("last_export_day"), "export_days": hot.get("export_days"),
+                      "last_upload": last_upload, "summary_pendiente": hist is None}
 
         errors: dict[str, Any] = {
             "cycles": [], "news_feeds": {}, "workers_down": [w["worker"] for w in ctx.health.snapshot() if not w["connected"]],
@@ -2511,6 +2514,8 @@ def register_api(app: FastAPI, ctx: PanelContext, build_id: str) -> None:  # noq
             "runtime": _runtime(),
             "config": ctx.config,
             "settings": ctx.settings,
+            "llm": _llm_health(ctx),
+            "salud": _salud(ctx),
             "databases": dbs,
             "disk": disk,
             "export": export,
@@ -2543,6 +2548,185 @@ def _llm_budget(ctx: PanelContext) -> dict | None:
     except Exception as exc:  # noqa: BLE001 - el resumen sigue sin este dato, marcado
         out = {"error": f"{type(exc).__name__}: {exc}"[:200]}
     _BUDGET_CACHE["v"] = (time.time(), out)
+    return out
+
+
+#: Causas de que un ciclo muera por el LLM, de la mas especifica a la mas general (gana la primera).
+#: Una llamada que FALLA no deja rastro en el registro de gasto -- no hay tokens que anotar --, asi que el dia
+#: queda en cero igual que si nunca se hubiera intentado. El log de ciclos es el unico lugar donde se ve.
+ERRORES_LLM = (
+    ("sin credito", r"credit balance is too low"),
+    ("key rechazada", r"authentication_error|invalid x-api-key|API key not valid|PERMISSION_DENIED|API_KEY_INVALID"),
+    ("cuota diaria agotada", r"PerDay|RequestsPerDay"),
+    ("proveedor saturado", r"high demand|UNAVAILABLE|[Oo]verloaded|529"),
+    ("limite de pedidos", r"rate.?limit|RESOURCE_EXHAUSTED|429"),
+    ("fallaron todos los proveedores", r"AllProvidersFailed|fallaron todos los modelos"),
+    ("no se pudo conectar", r"ConnectionError|Connection error|APIConnection|[Tt]imeout|timed out"),
+)
+
+
+def clasificar_error_llm(detalle: str) -> str | None:
+    """Causa corta de un ciclo en error, o None si el ciclo murio por otra cosa (no todo error es del LLM)."""
+    for causa, patron in ERRORES_LLM:
+        if re.search(patron, detalle or ""):
+            return causa
+    return None
+
+
+def _errores_llm(ctx: PanelContext, mirar: int = 60) -> list[dict[str, Any]]:
+    """Ciclos muertos por el LLM, agrupados por causa: cuantos, cuando fue el ultimo y con que texto."""
+    if ctx.cycle_log is None:
+        return []
+    try:
+        _, filas = ctx.cycle_log.page(status="error", limit=mirar)
+    except Exception:  # noqa: BLE001 - el resto del diagnostico sigue sirviendo
+        return []
+    por_causa: dict[str, dict[str, Any]] = {}
+    for r in filas:
+        causa = clasificar_error_llm(r.get("detail") or "")
+        if causa is None:
+            continue
+        e = por_causa.setdefault(causa, {"causa": causa, "n": 0, "ultimo_ms": 0, "run_id": "", "detalle": ""})
+        e["n"] += 1
+        if r["ts_ms"] > e["ultimo_ms"]:
+            e.update(ultimo_ms=r["ts_ms"], run_id=r["run_id"], detalle=(r.get("detail") or "")[:300])
+    return sorted(por_causa.values(), key=lambda e: -e["ultimo_ms"])
+
+
+def _salud(ctx: PanelContext) -> dict[str, Any] | None:
+    """Servicios y bots con problemas ahora (ops/salud.py), y los ultimos episodios cerrados.
+
+    Lo escribe heatsignal-salud.timer cada 5 min. Si la base no existe todavia, el panel lo dice en vez de
+    callarse: "no hay problemas" y "nadie esta mirando" no son lo mismo.
+    """
+    if ctx.lab_summary_path is None:
+        return None
+    db = ctx.lab_summary_path.parent / "salud.sqlite"
+    if not db.exists():
+        return {"vigilando": False, "motivo": "no corrio heatsignal-salud todavia (ver deploy/heatsignal-salud.timer)"}
+    try:
+        from ..ops.salud import SaludStore
+
+        st = SaludStore(db)
+        abiertos = st.abiertos()
+        return {"vigilando": True, "abiertos": abiertos, "recientes": st.recientes(20),
+                "peor": min((p["severidad"] for p in abiertos), key=lambda s: _ORDEN_SEV.get(s, 9), default=None),
+                "ultima_revision_ms": max((p["visto_ms"] for p in abiertos), default=None),
+                "db_modificada_ms": int(db.stat().st_mtime * 1000)}
+    except Exception as exc:  # noqa: BLE001 - el resto de /api/system sigue sirviendo
+        return {"vigilando": False, "motivo": f"{type(exc).__name__}: {exc}"[:200]}
+
+
+_ORDEN_SEV = {"caido": 0, "trabado": 1, "degradado": 2}
+
+
+def _llm_health(ctx: PanelContext) -> dict[str, Any]:
+    """Si el LLM esta llamando y, si no, por que: key, tope semanal, enfriamientos y llamadas por dia.
+
+    Nace de un corte real (2026-12-27): el grafo llevo 10 dias sin UNA sola llamada y el panel solo mostraba el
+    ciclo en `no_llm` por la regla de dias, que es lo normal un sabado. El corte de verdad -- la Mac dormida, sin
+    ciclos de ningun tipo -- habia que deducirlo cruzando el registro de gasto con el historial de ciclos a mano.
+    `dias_sin_llamar` cuenta solo dias HABILES cerrados en cero: un fin de semana en cero no es una falla.
+    """
+    anthropic = bool(os.environ.get("ANTHROPIC_API_KEY"))
+    google = bool(os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY"))
+    out: dict[str, Any] = {
+        "graph_enabled": ctx.analysis is not None and bool(getattr(ctx.analysis, "graph_enabled", False)),
+        "providers": [] if ctx.analysis is None else list(getattr(ctx.analysis, "llm_providers", [])),
+        "keys": {"anthropic": anthropic, "google": google},  # solo si estan: la key nunca sale del servidor
+        "probe": None,  # si ADEMAS de estar, el proveedor las acepta
+        "cooldowns": _llm_cooldowns(),
+        "budget": _llm_budget(ctx),
+        "last_call": None,
+        "by_day": [],
+        "dias_sin_llamar": None,
+        "last_cycle": None,
+        "errores": _errores_llm(ctx),
+    }
+    if ctx.lab_summary_path is not None:
+        try:
+            from ..agents.spend import SpendLedger
+
+            led = SpendLedger(ctx.lab_summary_path.parent / "llm_spend.sqlite", timeout_s=1.0)
+            out["last_call"] = led.last_call()
+            out["by_day"] = led.by_day(10)
+        except Exception as exc:  # noqa: BLE001 - el resto del diagnostico sigue sirviendo, marcado
+            out["error"] = f"{type(exc).__name__}: {exc}"[:200]
+    if out["last_call"] is not None:
+        out["last_call"]["age_s"] = round((now_ms() - out["last_call"]["ts_ms"]) / 1000, 1)
+    # Dias habiles SEGUIDOS en cero hasta hoy, no el total de la ventana: la pregunta es si anda ahora. Contando el
+    # total, un corte de una semana dejaba el veredicto en "cortado" los 10 dias siguientes aunque ya funcionara;
+    # el hueco viejo se sigue viendo en la tabla por dia, que es donde corresponde.
+    # Una llamada buena corta la racha aunque haya caido un sabado. Filtrando a dias habiles ANTES de buscar el
+    # corte, el dia de la llamada no existia para el contador y un hueco viejo se seguia reportando como actual:
+    # el 2026-12-27 llamo bien a las 19:14 UTC y el veredicto decia "cortado, 6 dias habiles seguidos".
+    ultimo_dia_bueno = ""
+    if out["last_call"] is not None:
+        ultimo_dia_bueno = datetime.fromtimestamp(
+            out["last_call"]["ts_ms"] / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+    racha = 0
+    for d in reversed([x for x in out["by_day"] if x["llm_day"]]):
+        if d["calls"]:
+            break  # llamo: desde aca para atras ya no hay corte en curso
+        if ultimo_dia_bueno and d["day"] <= ultimo_dia_bueno:
+            break  # hubo una llamada buena ese dia o despues, aunque cayera en fin de semana
+        if d["today"]:
+            continue  # el dia en curso todavia puede llamar: no suma, pero tampoco corta la racha
+        racha += 1
+    out["dias_sin_llamar"] = racha
+    if ctx.cycle_log is not None:
+        rows = ctx.cycle_log.latest(1)
+        if rows:
+            r = rows[0]
+            out["last_cycle"] = {"run_id": r["run_id"], "ts_ms": r["ts_ms"], "status": r["status"],
+                                 "detail": r["detail"], "age_s": round((now_ms() - r["ts_ms"]) / 1000, 1)}
+    try:
+        from ..agents.llm_probe import probe
+
+        out["probe"] = probe()
+    except Exception as exc:  # noqa: BLE001 - sin la prueba el resto del diagnostico sigue sirviendo
+        out["probe"] = {"error": f"{type(exc).__name__}: {exc}"[:200]}
+    # Un error POSTERIOR a la ultima llamada buena significa que lo intento y no pudo: es distinto de no haberlo
+    # intentado nunca, y el registro de gasto no los distingue porque una llamada fallida no anota tokens.
+    ultimo_error = max((e["ultimo_ms"] for e in out["errores"]), default=0)
+    ultima_buena = (out["last_call"] or {}).get("ts_ms") or 0
+    out["fallando_desde_ms"] = ultimo_error if ultimo_error > ultima_buena else None
+
+    probados = ((out["probe"] or {}).get("providers") or {})
+    # Una key cargada que el proveedor rechaza es peor que no tenerla: el log dice "si hay key" y el ciclo igual
+    # se queda sin LLM. Solo cuenta como utilizable la que contesto 200.
+    rechazadas = [n for n, v in probados.items() if v.get("estado") == "rechazada"]
+    sirven = [n for n, v in probados.items() if v.get("estado") == "ok"]
+    out["keys_rechazadas"] = rechazadas
+
+    budget = out["budget"] if isinstance(out["budget"], dict) else {}
+    permitido = bool(budget.get("allowed"))
+    if not (anthropic or google):
+        estado, detalle = "sin_key", "no hay ANTHROPIC_API_KEY ni GOOGLE_API_KEY: el ciclo solo calcula features"
+    elif rechazadas and not sirven:
+        estado = "key_rechazada"
+        detalle = ("el proveedor rechaza la(s) key(s) cargada(s) (" + ", ".join(
+            f"{n}: HTTP {probados[n].get('http')}" for n in rechazadas) + "): hay que renovarla, "
+            "estar cargada no alcanza")
+    elif not out["graph_enabled"]:
+        estado, detalle = "apagado", "el grafo esta apagado en este proceso"
+    elif out["fallando_desde_ms"]:
+        causa = next((e["causa"] for e in out["errores"] if e["ultimo_ms"] == out["fallando_desde_ms"]), "?")
+        estado = "fallando"
+        detalle = (f"el grafo lo intento y no pudo ({causa}); el ultimo exito es anterior. Una llamada fallida no "
+                   "deja gasto anotado, asi que el dia figura en cero igual que si no se hubiera intentado")
+    elif out["dias_sin_llamar"]:
+        estado = "cortado"
+        detalle = (f"{out['dias_sin_llamar']} dia(s) habil(es) seguidos sin una sola llamada: el proceso estuvo "
+                   "caido o la Mac durmiendo, no es la regla de dias ni el tope")
+    elif out["cooldowns"]:
+        estado = "enfriamiento"
+        detalle = "; ".join(f"{m}: {v['motivo']} ({v['segundos']} s)" for m, v in out["cooldowns"].items())
+    elif not permitido:
+        estado, detalle = "pausado", str(budget.get("reason") or "el tope o la regla de dias frenan las llamadas")
+    else:
+        estado, detalle = "ok", "dentro del tope y sin enfriamientos: el proximo ciclo llama al LLM"
+    out["verdict"] = {"estado": estado, "detalle": detalle}
     return out
 
 

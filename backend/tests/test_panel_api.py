@@ -137,6 +137,19 @@ async def _full_ctx(tmp_path) -> tuple[PanelContext, dict]:
 
 # ---------------------------------------------------------------------------- summary / system
 
+def _tiene_clave(obj: object, clave: str) -> bool:
+    """Busca la CLAVE en cualquier nivel del json, no la palabra suelta.
+
+    Antes esto era `"features" not in json.dumps(...)`, que fallaba todos los sabados y domingos: el motivo del
+    tope de LLM dice "hoy solo features" y la prosa daba un falso positivo.
+    """
+    if isinstance(obj, dict):
+        return clave in obj or any(_tiene_clave(v, clave) for v in obj.values())
+    if isinstance(obj, list):
+        return any(_tiene_clave(v, clave) for v in obj)
+    return False
+
+
 async def test_summary_is_light_and_complete(tmp_path) -> None:
     ctx, _ = await _full_ctx(tmp_path)
     body = (await _client(ctx).get("/api/summary")).json()
@@ -153,7 +166,7 @@ async def test_summary_is_light_and_complete(tmp_path) -> None:
     assert body["recording"]["enabled"] and body["recording"]["rows"]["bars_1m"] == 20
     assert body["recording"]["status"] in ("starting", "ok")
     assert body["lab"] is None
-    assert "features" not in json.dumps(body["analysis"])  # nada pesado en el poll
+    assert not _tiene_clave(body["analysis"], "features")  # nada pesado en el poll
 
 
 async def test_status_still_works_with_history(tmp_path) -> None:
@@ -174,6 +187,242 @@ async def test_system_reports_operation(tmp_path) -> None:
     assert body["errors"]["cycles"][0]["run_id"] == "cycle-3000"
     assert body["settings"] == {"news_interval_s": 300} and body["config"]["symbols"] == ["SOLUSDT"]
     assert "commit" in body["version"] and body["disk"]["free_bytes"] > 0
+
+
+async def test_system_reports_service_health_and_says_when_nobody_is_watching(tmp_path) -> None:
+    """Distinguir "ningun problema" de "nadie esta mirando" es el punto: lo segundo tambien es un problema."""
+    from heatsignal.ops.salud import Problema, SaludStore
+
+    ctx, _ = await _full_ctx(tmp_path)
+
+    # Sin base todavia: el panel lo dice en vez de mostrar un verde falso.
+    sa = (await _client(ctx).get("/api/system")).json()["salud"]
+    assert sa["vigilando"] is False and "heatsignal-salud" in sa["motivo"]
+
+    st = SaludStore(tmp_path / "salud.sqlite")
+    st.sincronizar([Problema("heatsignal-freqtrade-bybitdemo.service", "caido", "la unidad fallo", "Result=exit-code"),
+                    Problema("heatsignal-ingestion.service", "degradado", "error de reloj en el log", "InvalidNonce")],
+                   M0)
+    sa = (await _client(ctx).get("/api/system")).json()["salud"]
+    assert sa["vigilando"] is True and len(sa["abiertos"]) == 2
+    assert sa["peor"] == "caido"  # lo mas grave manda, aunque haya llegado despues
+    assert sa["abiertos"][0]["unidad"] == "heatsignal-freqtrade-bybitdemo.service"
+    assert sa["ultima_revision_ms"] == M0
+
+    st.sincronizar([], M0 + 60_000)  # se arreglaron los dos
+    sa = (await _client(ctx).get("/api/system")).json()["salud"]
+    assert sa["abiertos"] == [] and sa["peor"] is None and len(sa["recientes"]) == 2
+
+
+async def test_system_survives_a_cold_history_cache(tmp_path, monkeypatch) -> None:
+    """Recien reiniciado, `_history_summary` devuelve None (stale-while-revalidate) y /api/system daba 500.
+
+    Visto en la VM el 2026-12-27: la pagina Sistema quedaba rota hasta el primer recalculo del resumen.
+    """
+    from heatsignal.api import panel as panel_mod
+
+    ctx, _ = await _full_ctx(tmp_path)
+
+    async def frio(_ctx):
+        return None
+
+    monkeypatch.setattr(panel_mod, "_history_summary", frio)
+    r = await _client(ctx).get("/api/system")
+    assert r.status_code == 200
+    assert r.json()["export"] == {"last_export_day": None, "export_days": None, "last_upload": None,
+                                 "summary_pendiente": True}
+
+
+async def test_system_says_whether_the_llm_is_working_and_why_not(tmp_path, monkeypatch) -> None:
+    """El panel tiene que distinguir "hoy no toca" de "hace dias que no llama": lo segundo es un corte."""
+    from heatsignal.agents.spend import SpendLedger
+    from heatsignal.api import panel_api
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-de-prueba")
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("HEATSIGNAL_LLM_DAYS", "0-4")
+    monkeypatch.setenv("HEATSIGNAL_LLM_WEEKLY_USD", "5")
+    panel_api._BUDGET_CACHE.clear()  # el cache de 30 s es por proceso: sin esto arrastra el gasto de otro test
+    ctx, _ = await _full_ctx(tmp_path)
+    ctx.analysis._runner = lambda state, run_id: {}  # graph_enabled es `_runner is not None`
+
+    body = (await _client(ctx).get("/api/system")).json()
+    llm = body["llm"]
+    assert llm["keys"] == {"anthropic": True, "google": False}  # presencia, nunca el valor
+    assert "sk-ant-de-prueba" not in json.dumps(body)
+    assert llm["last_call"] is None and len(llm["by_day"]) == 10
+    assert llm["last_cycle"]["run_id"] == "cycle-3000" and llm["last_cycle"]["status"] == "error"
+
+    # Una llamada de hoy: deja de haber dias habiles cerrados en cero solo si hoy es el unico dia habil mirado,
+    # asi que el veredicto se comprueba contra lo que diga el calendario de los ultimos 10 dias.
+    led = SpendLedger(tmp_path / "llm_spend.sqlite")
+    led.add("graph", "claude-haiku-5-5", 1_000, 100)
+    panel_api._BUDGET_CACHE.clear()
+    llm = (await _client(ctx).get("/api/system")).json()["llm"]
+    assert llm["last_call"]["source"] == "graph" and llm["last_call"]["age_s"] >= 0
+    assert llm["by_day"][-1]["today"] is True and llm["by_day"][-1]["calls"] == 1
+    assert llm["budget"]["spent_usd"] > 0 and llm["budget"]["limit_usd"] == 5.0
+
+    # Sin ninguna key el veredicto es "sin_key", aunque el tope y el calendario esten bien.
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    panel_api._BUDGET_CACHE.clear()
+    llm = (await _client(ctx).get("/api/system")).json()["llm"]
+    assert llm["verdict"]["estado"] == "sin_key" and "ANTHROPIC_API_KEY" in llm["verdict"]["detalle"]
+
+
+def test_llm_error_classification_knows_what_it_can_and_cannot_explain() -> None:
+    from heatsignal.api.panel_api import clasificar_error_llm as c
+
+    assert c("hora 2026-12-11 04:00 UTC: grafo: AnthropicConnectionError('Connection error.')") == "no se pudo conectar"
+    assert c("'This model is currently experiencing high demand.'") == "proveedor saturado"
+    assert c("{'status': 'UNAVAILABLE'}") == "proveedor saturado"
+    assert c("Your credit balance is too low to access the API") == "sin credito"
+    assert c("authentication_error: invalid x-api-key") == "key rechazada"
+    assert c("quotaId: GenerateRequestsPerDay") == "cuota diaria agotada"
+    assert c("RESOURCE_EXHAUSTED: rate limit") == "limite de pedidos"
+    assert c("AllProvidersFailed: fallaron todos los modelos") == "fallaron todos los proveedores"
+    # Lo que NO es del LLM no se le atribuye: el panel mentiria sobre la causa.
+    assert c("grafo: boom") is None
+    assert c("sqlite3.OperationalError: database is locked") is None
+    assert c("") is None
+    # Sin credito gana sobre saturado aunque aparezcan los dos: la causa mas especifica manda.
+    assert c("credit balance is too low (the model is overloaded)") == "sin credito"
+
+
+async def test_system_llm_separates_tried_and_failed_from_never_tried(tmp_path, monkeypatch) -> None:
+    """Una llamada fallida no anota tokens, asi que el dia queda en 0 igual que si no se hubiera intentado.
+
+    Es el caso del cycle-1796962203412 (AnthropicConnectionError): sin esto el panel diria "cortado", que
+    sugiere que el proceso no corrio, cuando en realidad corrio y el proveedor no respondio.
+    """
+    from heatsignal.agents.spend import SpendLedger
+    from heatsignal.api import panel_api
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    monkeypatch.setenv("HEATSIGNAL_LLM_DAYS", "0-6")
+    panel_api._BUDGET_CACHE.clear()
+    ctx, _ = await _full_ctx(tmp_path)
+    ctx.analysis._runner = lambda state, run_id: {}
+    ahora = int(time.time() * 1000)
+    ctx.cycle_log.append("cycle-%d" % (ahora - 7200_000), "error", 0,
+                         "hora UTC: grafo: AnthropicConnectionError('Connection error.')", [], None)
+    ctx.cycle_log.append("cycle-%d" % (ahora - 3600_000), "error", 0,
+                         "hora UTC: grafo: AnthropicConnectionError('Connection error.')", [], None)
+    ctx.cycle_log.append("cycle-%d" % (ahora - 1800_000), "error", 0, "grafo: boom", [], None)
+
+    llm = (await _client(ctx).get("/api/system")).json()["llm"]
+    (err,) = llm["errores"]  # los dos de conexion se agrupan; el "boom" no es del LLM y no aparece
+    assert err["causa"] == "no se pudo conectar" and err["n"] == 2
+    assert err["run_id"] == "cycle-%d" % (ahora - 3600_000)  # el ultimo de esa causa
+    assert llm["fallando_desde_ms"] == ahora - 3600_000
+    assert llm["verdict"]["estado"] == "fallando" and "no se pudo conectar" in llm["verdict"]["detalle"]
+
+    # Con una llamada buena POSTERIOR al error, ya no esta fallando.
+    SpendLedger(tmp_path / "llm_spend.sqlite").add("graph", "claude-haiku-5-5", 10, 1, ts_ms=ahora - 60_000)
+    panel_api._BUDGET_CACHE.clear()
+    llm = (await _client(ctx).get("/api/system")).json()["llm"]
+    assert llm["fallando_desde_ms"] is None and llm["verdict"]["estado"] != "fallando"
+    assert len(llm["errores"]) == 1  # el historial no se borra: sigue visible en el panel
+
+
+async def test_system_llm_verdict_calls_out_a_key_the_provider_rejects(tmp_path, monkeypatch) -> None:
+    """Una key cargada que devuelve 401 es peor que no tenerla: el panel decia "key: si" y el grafo no llamaba."""
+    from heatsignal.agents import llm_probe
+    from heatsignal.api import panel_api
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-vencida")
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    panel_api._BUDGET_CACHE.clear()
+    llm_probe.reset()
+    ctx, _ = await _full_ctx(tmp_path)
+    ctx.analysis._runner = lambda state, run_id: {}
+
+    # Cache frio: el panel contesta igual, sin la prueba todavia.
+    llm = (await _client(ctx).get("/api/system")).json()["llm"]
+    assert llm["probe"] is None and llm["keys_rechazadas"] == [] and llm["verdict"]["estado"] != "key_rechazada"
+
+    llm_probe._CACHE["v"] = (time.time(), {
+        "anthropic": {"estado": "rechazada", "http": 401, "detalle": "invalid x-api-key", "ts_ms": 1},
+        "gemini": {"estado": "sin_key", "http": None, "detalle": "la variable no esta cargada", "ts_ms": 1}})
+    body = (await _client(ctx).get("/api/system")).json()
+    llm = body["llm"]
+    assert llm["keys_rechazadas"] == ["anthropic"]
+    assert llm["verdict"]["estado"] == "key_rechazada" and "HTTP 401" in llm["verdict"]["detalle"]
+    assert "sk-ant-vencida" not in json.dumps(body)  # la key no sale del servidor ni por la prueba
+
+    # Con una que si anda, el veredicto deja de ser "la key no sirve" y vuelve a mirar calendario y tope.
+    llm_probe._CACHE["v"] = (time.time(), {
+        "anthropic": {"estado": "rechazada", "http": 401, "detalle": "invalid x-api-key", "ts_ms": 1},
+        "gemini": {"estado": "ok", "http": 200, "detalle": "la key autentica", "ts_ms": 1}})
+    llm = (await _client(ctx).get("/api/system")).json()["llm"]
+    assert llm["keys_rechazadas"] == ["anthropic"] and llm["verdict"]["estado"] != "key_rechazada"
+    llm_probe.reset()
+
+
+async def test_system_llm_verdict_flags_a_real_outage_not_the_weekend(tmp_path, monkeypatch) -> None:
+    """Con el LLM limitado a un solo dia de la semana, los demas dias en cero no son una falla; ese dia si."""
+    from heatsignal.agents.spend import SpendLedger
+    from heatsignal.api import panel_api
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    # El dia se calcula, no se fija: `by_day` trae 10 dias (hoy y los 9 anteriores), y 10 = 7 + 3, asi que los
+    # dias de semana de hoy, ayer y anteayer caen DOS veces en la ventana y los otros cuatro una sola. Fijar "6"
+    # (domingo) daba 1 o 2 domingos segun que dia se corriera el test: con hoy lunes son el 20 y el 27 y fallaba
+    # con `assert 2 == 1`. `hoy - 4` esta siempre entre los que caen una vez, y nunca es hoy.
+    un_solo_dia = (datetime.now(timezone.utc) - timedelta(days=4)).weekday()
+    monkeypatch.setenv("HEATSIGNAL_LLM_DAYS", str(un_solo_dia))
+    panel_api._BUDGET_CACHE.clear()
+    ctx, _ = await _full_ctx(tmp_path)
+    ctx.analysis._runner = lambda state, run_id: {}  # graph_enabled es `_runner is not None`
+    SpendLedger(tmp_path / "llm_spend.sqlite")  # base vacia: nunca llamo
+
+    llm = (await _client(ctx).get("/api/system")).json()["llm"]
+    habiles = [d for d in llm["by_day"] if d["llm_day"] and not d["today"]]
+    assert llm["dias_sin_llamar"] == len(habiles) == 1  # un solo domingo cerrado en los ultimos 10 dias
+    assert llm["verdict"]["estado"] == "cortado" and "no es la regla de dias" in llm["verdict"]["detalle"]
+
+    monkeypatch.setenv("HEATSIGNAL_LLM_DAYS", "0-6")  # todos los dias: ahora los 9 cerrados cuentan
+    panel_api._BUDGET_CACHE.clear()
+    llm = (await _client(ctx).get("/api/system")).json()["llm"]
+    assert llm["dias_sin_llamar"] == 9 and llm["verdict"]["estado"] == "cortado"
+
+    # Una llamada AYER corta la racha, aunque la semana pasada siga en cero: la pregunta es si anda ahora, y el
+    # hueco viejo se sigue viendo en la tabla por dia.
+    from heatsignal.agents.spend import SpendLedger
+
+    ayer = int(time.time() * 1000) - 24 * 3600 * 1000
+    SpendLedger(tmp_path / "llm_spend.sqlite").add("graph", "claude-haiku-5-5", 1_000, 100, ts_ms=ayer)
+    panel_api._BUDGET_CACHE.clear()
+    llm = (await _client(ctx).get("/api/system")).json()["llm"]
+    assert llm["dias_sin_llamar"] == 0 and llm["verdict"]["estado"] != "cortado"
+    assert sum(1 for d in llm["by_day"] if d["llm_day"] and not d["today"] and not d["calls"]) == 8  # el hueco sigue
+
+    # Y una llamada de HOY tambien corta la racha, aunque los dias cerrados sigan todos en cero: si no, el lunes
+    # siguiente a un corte el panel seguiria diciendo "cortado" hasta el martes, con el grafo ya andando.
+    import sqlite3
+
+    with sqlite3.connect(tmp_path / "llm_spend.sqlite") as c:
+        c.execute("DELETE FROM llm_spend")
+        c.execute("INSERT INTO llm_spend (ts_ms, source, model, cost_usd) VALUES (?, 'graph', 'm', 0.001)",
+                  (int(time.time() * 1000),))
+    panel_api._BUDGET_CACHE.clear()
+    llm = (await _client(ctx).get("/api/system")).json()["llm"]
+    assert llm["by_day"][-1]["today"] and llm["by_day"][-1]["calls"] == 1
+    assert llm["dias_sin_llamar"] == 0 and llm["verdict"]["estado"] != "cortado"
+
+    # Y corta la racha aunque HOY no sea dia de LLM. Este es el caso que fallaba en vivo el 2026-12-27: el
+    # research de un domingo llamo bien a las 19:14 UTC, pero el contador filtraba a dias habiles antes de buscar
+    # el corte, asi que el domingo no existia para el y seguia reportando el hueco del 18 al 25 como si fuera de
+    # ahora. Con una llamada buena hace minutos, "cortado" es sencillamente falso.
+    hoy = datetime.now(timezone.utc).weekday()
+    monkeypatch.setenv("HEATSIGNAL_LLM_DAYS", ",".join(str(d) for d in range(7) if d != hoy))
+    panel_api._BUDGET_CACHE.clear()
+    llm = (await _client(ctx).get("/api/system")).json()["llm"]
+    assert not llm["by_day"][-1]["llm_day"]  # hoy quedo fuera de la regla de dias
+    assert llm["dias_sin_llamar"] == 0, "una llamada buena de hoy corta la racha aunque hoy no sea dia habil"
+    assert llm["verdict"]["estado"] != "cortado"
 
 
 # ---------------------------------------------------------------------------- hipotesis
