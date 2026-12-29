@@ -1,0 +1,173 @@
+"""
+donchian-ensemble-v2 en Freqtrade: la v1 congelada + SL/TP obligatorio en cada operacion.
+
+Pedido del usuario (2026-10-26, reafirmado el 2026-12-27): "siempre tiene que poner un take profit y un stop loss
+... para asi dejarlas corriendo hasta que uno salte y cierre la operacion" / "si la estrategia se cumple deberiamos
+tener claras nuestras ganancias y tener claro lo que podemos perder".
+
+SENALES: identicas a la v1. Esta clase HEREDA de DonchianEnsembleV1 y no toca `donchian_target` ni el objetivo de
+posicion: si cambiara la regla de entrada, la comparacion contra la v1 del laboratorio no mediria el efecto del
+SL/TP sino dos estrategias distintas. Lo unico que cambia es COMO SE SALE, con la misma regla que las -v2 del
+laboratorio (backend/src/heatsignal/lab/sltp.py, constantes importadas a mano abajo porque el venv de Freqtrade no
+tiene el paquete heatsignal):
+
+  - distancia del stop  f = clip(3 * ATR(14) / precio_de_entrada, 8 %, 20 %), ATR Wilder de la ultima vela CERRADA
+    de 4h (la temporalidad de la base), identico a `heatsignal.lab.features.atr`;
+  - stop     = entrada * (1 - f)       (solo long: can_short = False, como la v1)
+  - objetivo = entrada * (1 + 2 * f)   -> relacion fija 1:2
+  - la operacion cierra SOLO por stop o por objetivo: sin salida por canal, por tiempo ni por rebalanceo;
+  - una operacion por par a la vez y SIN piramidar: la v1 ajusta el tamano con el objetivo de volatilidad, la -v2
+    del lab congela el tamano de la entrada ("las entradas nuevas se ignoran, una por vez").
+
+El valor de f se congela al entrar y viaja en el `enter_tag` (`dch:<f en puntos basicos>`), no en memoria: asi
+sobrevive a un reinicio del bot y queda escrito junto al trade en la base de Freqtrade. Es el mismo recurso que usa
+HypothesisBridgeV1 con su vencimiento y ManualV1 con su stop/toma.
+
+POR QUE: la v1 cerro 30 operaciones, TODAS perdedoras, siempre por `canal`. Cuando el canal se da vuelta el precio
+ya recorrio el ancho del canal en contra, asi que esa era la perdida MINIMA de cada salida; y las ganadoras nunca
+cerraban (seguian abiertas hasta 19 dias). El stop corta antes en los casos malos y el objetivo cobra los buenos
+sin esperar a que el canal se de vuelta.
+
+DIFERENCIAS CONOCIDAS con el laboratorio (para medir la paridad, no para disimularlas):
+  - el lab decide el toque con velas de 1m y ejecuta al open siguiente; aca el stop lo evalua Freqtrade en su
+    ciclo y el objetivo se chequea en cada iteracion, a precio de mercado;
+  - el lab no cobra comisiones de entrada en el nivel exacto; Freqtrade si.
+
+Solo libreria estandar + numpy/pandas + la interfaz de Freqtrade (el venv de Freqtrade no tiene heatsignal).
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+
+import pandas as pd
+from DonchianEnsembleV1 import DonchianEnsembleV1, is_manual_tag, manual_exit_reason
+from freqtrade.persistence import Trade
+from freqtrade.strategy import stoploss_from_open
+
+# Copia literal de heatsignal/lab/sltp.py (SL_ATR, ATR_N, SL_MIN, SL_MAX, RR). Un test compara los dos lados.
+SL_ATR = 3.0
+ATR_N = 14
+SL_MIN = 0.08
+SL_MAX = 0.20
+RR = 2.0
+
+TAG_RE = re.compile(r"^dch:([0-9]{3,5})$")
+EXIT_TARGET = "objetivo"
+EXIT_BAD_TAG = "dch_tag_invalido"
+
+
+def atr_wilder(df: pd.DataFrame, n: int = ATR_N) -> pd.Series:
+    """ATR de Wilder, identico a `heatsignal.lab.features.atr` (mismo alpha, mismo min_periods)."""
+    prev = df["close"].shift(1)
+    tr = pd.concat([df["high"] - df["low"], (df["high"] - prev).abs(), (df["low"] - prev).abs()], axis=1).max(axis=1)
+    return tr.ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
+
+
+def sl_fraction(ref: float, atr: float) -> float | None:
+    """f = clip(3 * ATR / precio, 8 %, 20 %). None si no hay ATR todavia (velas de calentamiento)."""
+    try:
+        ref, atr = float(ref), float(atr)
+    except (TypeError, ValueError):
+        return None
+    if not (ref > 0 and atr > 0) or ref != ref or atr != atr:  # != consigo mismo = NaN
+        return None
+    return float(min(max(SL_ATR * atr / ref, SL_MIN), SL_MAX))
+
+
+def encode_tag(f: float) -> str:
+    """0.1234 -> 'dch:1234' (puntos basicos). Redondea al bps; el error maximo es 0,005 % del precio."""
+    return f"dch:{int(round(float(f) * 10_000))}"
+
+
+def decode_tag(tag: str | None) -> float | None:
+    """'dch:1234' -> 0.1234; None si no es un tag de esta estrategia (manual, v1 vieja, vacio)."""
+    if not tag:
+        return None
+    m = TAG_RE.match(str(tag).strip())
+    if m is None:
+        return None
+    f = int(m.group(1)) / 10_000
+    return f if SL_MIN <= f <= SL_MAX else None
+
+
+class DonchianEnsembleV2(DonchianEnsembleV1):
+    INTERFACE_VERSION = 3
+
+    # -0.20 = el f mas ancho posible: es el PISO de seguridad. custom_stoploss lo ajusta al f real de cada
+    # operacion, que siempre es <= 0.20, o sea que siempre aprieta (Freqtrade nunca afloja un stop).
+    # Va como literal y no como -SL_MAX porque el panel lo lee con ast.literal_eval; un test ata los dos valores.
+    stoploss = -0.20
+    minimal_roi = {"0": 100}        # el objetivo lo pone custom_exit con el f del tag, no un ROI fijo
+    use_custom_stoploss = True
+    # TIENE que quedar en True: en freqtrade/strategy/interface.py (should_exit) `custom_exit` se llama DENTRO de
+    # `if self.use_exit_signal:`. Con False el stop seguiria andando pero el OBJETIVO no se evaluaria nunca, que es
+    # la mitad del pedido. La salida por canal se anula no emitiendo la senal (populate_exit_trend mas abajo):
+    # como `exit_` siempre es falso, el flujo cae siempre en la rama de custom_exit.
+    use_exit_signal = True
+    position_adjustment_enable = False   # sin piramidar ni rebalancear (la v1 si lo hace)
+    max_entry_position_adjustment = 0
+
+    def populate_indicators(self, dataframe: pd.DataFrame, metadata: dict) -> pd.DataFrame:
+        dataframe = super().populate_indicators(dataframe, metadata)
+        dataframe["atr"] = atr_wilder(dataframe)
+        # f de la vela: se decide al cierre, igual que el objetivo de posicion, y se ejecuta en la siguiente.
+        dataframe["sl_f"] = [sl_fraction(c, a) for c, a in zip(dataframe["close"], dataframe["atr"])]
+        return dataframe
+
+    def populate_entry_trend(self, dataframe: pd.DataFrame, metadata: dict) -> pd.DataFrame:
+        # Entra donde entraba la v1 Y ADEMAS hay ATR: sin ATR no hay stop, y sin stop no se abre la operacion.
+        entra = (dataframe["target"] > 0) & dataframe["sl_f"].notna()
+        dataframe.loc[entra, "enter_long"] = 1
+        dataframe.loc[entra, "enter_tag"] = [encode_tag(f) for f in dataframe.loc[entra, "sl_f"]]
+        return dataframe
+
+    def populate_exit_trend(self, dataframe: pd.DataFrame, metadata: dict) -> pd.DataFrame:
+        # Sin senal de canal: se deja la columna explicitamente en 0 (no se hereda la de la v1). Asi `exit_` es
+        # siempre falso y `should_exit` cae en custom_exit, que es quien pone el objetivo.
+        dataframe["exit_long"] = 0
+        return dataframe
+
+    def custom_stake_amount(self, pair: str, current_time: datetime, current_rate: float, proposed_stake: float,
+                            min_stake: float | None, max_stake: float, leverage: float, entry_tag: str | None,
+                            side: str, **kwargs) -> float:
+        # El tamano es el de la v1 en el momento de entrar (objetivo de volatilidad); lo que la -v2 no hace es
+        # moverlo despues. Se reusa tal cual para no introducir una segunda diferencia con la v1.
+        return super().custom_stake_amount(pair, current_time, current_rate, proposed_stake, min_stake, max_stake,
+                                           leverage, entry_tag, side, **kwargs)
+
+    def adjust_trade_position(self, trade: Trade, current_time: datetime, current_rate: float, current_profit: float,
+                              min_stake: float | None, max_stake: float, current_entry_rate: float,
+                              current_exit_rate: float, current_entry_profit: float, current_exit_profit: float,
+                              **kwargs):
+        return None  # la -v2 no ajusta: el tamano queda como entro
+
+    def custom_stoploss(self, pair: str, trade: Trade, current_time: datetime, current_rate: float,
+                        current_profit: float, after_fill: bool = False, **kwargs) -> float:
+        """Stop FIJO en entrada * (1 - f). `stoploss_from_open` lo traduce a la referencia que pide Freqtrade
+        (relativa al precio actual) y se encarga del apalancamiento."""
+        if is_manual_tag(trade.enter_tag):
+            return -0.99  # operacion manual del panel: su stop lo maneja manual_exit_reason, no la estrategia
+        f = decode_tag(trade.enter_tag)
+        if f is None:
+            return -0.99  # tag ilegible: no se inventa un stop; custom_exit la cierra en esta misma iteracion
+        return stoploss_from_open(-f, current_profit, is_short=trade.is_short, leverage=trade.leverage or 1.0)
+
+    def custom_exit(self, pair: str, trade: Trade, current_time: datetime, current_rate: float,
+                    current_profit: float, **kwargs):
+        if is_manual_tag(trade.enter_tag):
+            return manual_exit_reason(trade.enter_tag, current_profit, trade.leverage)
+        f = decode_tag(trade.enter_tag)
+        if f is None:
+            # Un trade sin f legible no tiene niveles: no se puede saber donde estan su stop ni su objetivo, y la
+            # orden del usuario es que TODA operacion los tenga. Se cierra en vez de dejarla corriendo a ciegas.
+            return EXIT_BAD_TAG
+        # current_profit viene sobre el margen (incluye apalancamiento); dividirlo da el movimiento del precio.
+        move = float(current_profit) / max(float(trade.leverage or 1.0), 1.0)
+        return EXIT_TARGET if move >= RR * f else None
+
+    def confirm_trade_exit(self, pair: str, trade: Trade, order_type: str, amount: float, rate: float,
+                           time_in_force: str, exit_reason: str, current_time: datetime, **kwargs) -> bool:
+        return super().confirm_trade_exit(pair, trade, order_type, amount, rate, time_in_force, exit_reason,
+                                          current_time, **kwargs)

@@ -337,6 +337,14 @@ FREQTRADE_EXITS: dict[str, dict[str, Any]] = {
         "strategy_id": "donchian-ensemble-v1", "stoploss": -0.99, "minimal_roi": {"0": 100}, "trailing_stop": False,
         "nota": "Sin stop (−0,99, como el laboratorio) y sin ROI: sale por la señal de canal (exit_signal).",
     },
+    "DonchianEnsembleV2": {
+        "strategy_id": "donchian-ensemble-v2", "stoploss": -0.20, "minimal_roi": {"0": 100}, "trailing_stop": False,
+        "nota": "SL/TP obligatorio en cada operación (pedido del usuario 2026-10-26, reafirmado el 2026-12-27). "
+                "Mismas señales que la v1; sale SOLO por stop o por objetivo, nunca por canal. Stop a "
+                "f = clip(3·ATR(14)/entrada, 8 %, 20 %) y objetivo a 2f (relación 1:2), con f congelado en el "
+                "enter_tag al entrar. El −0,20 del atributo es el piso de seguridad (el f más ancho posible): "
+                "custom_stoploss lo aprieta al f real de cada operación.",
+    },
     "HypothesisBridgeV1": {
         "strategy_id": None, "stoploss": -0.20, "minimal_roi": {"0": 100.0}, "trailing_stop": False,
         "nota": "Sale por tiempo (custom_exit 'hyp_due' al vencer la hipótesis). Stop de SEGURIDAD −20 %: no es parte de "
