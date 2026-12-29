@@ -150,3 +150,70 @@ def test_it_is_registered_in_the_panel_exits_table() -> None:
     reg = exits.FREQTRADE_EXITS["DonchianEnsembleV2"]
     assert reg["stoploss"] == _attrs()["stoploss"]
     assert reg["strategy_id"] == "donchian-ensemble-v2"
+
+
+# ---------------------------------------------------------- stop y objetivo como ordenes en el exchange
+# Los callbacks locales solo valen mientras el proceso de Freqtrade este vivo. El 2026-12-29 se vieron tres
+# posiciones abiertas en Bybit con stopLoss='' y takeProfit='': los niveles existian solo en memoria del bot.
+
+
+def test_exchange_levels_match_the_levels_the_callbacks_enforce() -> None:
+    """Los niveles que se mandan a Bybit tienen que ser EXACTAMENTE los que aplican custom_stoploss y
+    custom_exit. Si se separan, el bot y el exchange cierran la misma operacion en dos precios distintos."""
+    entrada, f = 47844.7, 0.08
+    sl, tp = V2.niveles_tpsl(entrada, f, is_short=False)
+    assert sl == pytest.approx(entrada * (1 - f))           # mismo stop que custom_stoploss
+    assert tp == pytest.approx(entrada * (1 + V2.RR * f))   # mismo objetivo que custom_exit
+    assert (tp - entrada) == pytest.approx(V2.RR * (entrada - sl))  # la relacion 1:2 se mantiene
+
+
+def test_exchange_levels_mirror_for_a_short() -> None:
+    """En short el stop va ARRIBA y el objetivo ABAJO. Mandarlos al reves cerraria la posicion al instante."""
+    entrada, f = 1527.05, 0.12
+    sl, tp = V2.niveles_tpsl(entrada, f, is_short=True)
+    assert sl > entrada > tp
+    assert sl == pytest.approx(entrada * (1 + f))
+    assert tp == pytest.approx(entrada * (1 - V2.RR * f))
+
+
+def test_not_modified_counts_as_success() -> None:
+    """Bybit contesta 34040 'not modified' cuando los niveles YA estaban puestos con esos mismos valores. Es el
+    caso normal de la revalidacion: tratarlo como falla llenaria el log de alarmas falsas y reintentaria para
+    siempre."""
+    assert 0 in V2.RET_OK and 34040 in V2.RET_OK
+    assert 110017 not in V2.RET_OK  # "current position is zero": eso si es una falla
+
+
+def test_ret_code_is_read_from_the_ccxt_error_text() -> None:
+    """ccxt levanta una excepcion con el cuerpo de Bybit adentro, asi que el codigo hay que sacarlo del texto."""
+    real = 'bybit {"retCode":34040,"retMsg":"not modified","result":{},"retExtInfo":{},"time":1798573668397}'
+    assert V2.codigo_ret(real) == 34040
+    assert V2.codigo_ret('bybit {"retCode":110017,"retMsg":"current position is zero"}') == 110017
+    assert V2.codigo_ret("Connection refused") is None  # sin retCode no se puede decir que paso
+
+
+def test_levels_are_reapplied_when_they_change_or_go_stale() -> None:
+    """La cache evita pegarle a la API en cada vuelta del bot, pero NO puede dar por puesto para siempre: si
+    alguien borra el TP/SL a mano en Bybit, la revalidacion los vuelve a poner."""
+    assert V2.hay_que_aplicar(None, "100", "200", ahora=0.0)                      # nunca se aplico
+    recien = ("100", "200", 1_000.0)
+    assert not V2.hay_que_aplicar(recien, "100", "200", ahora=1_000.0)            # recien puestos: no se repite
+    assert V2.hay_que_aplicar(recien, "111", "200", ahora=1_000.0)                # cambio el stop
+    assert V2.hay_que_aplicar(recien, "100", "222", ahora=1_000.0)                # cambio el objetivo
+    assert not V2.hay_que_aplicar(recien, "100", "200", ahora=1_000.0 + V2.REVALIDA_S - 1)
+    assert V2.hay_que_aplicar(recien, "100", "200", ahora=1_000.0 + V2.REVALIDA_S)  # vencio: se revalida
+
+
+def test_the_self_healing_call_is_wired_to_both_hooks() -> None:
+    """El enganche tiene que estar en los DOS lados: en order_filled, para que la posicion nazca protegida, y en
+    custom_stoploss, que corre en cada vuelta y es lo unico que la recupera si la primera llamada fallo o si el
+    bot se reinicio. Con solo order_filled, una falla de red al entrar deja la posicion desnuda para siempre."""
+    clase = next(n for n in ast.parse(V2_PATH.read_text()).body
+                 if isinstance(n, ast.ClassDef) and n.name == "DonchianEnsembleV2")
+    metodos = {n.name: ast.unparse(n) for n in clase.body if isinstance(n, ast.FunctionDef)}
+    for gancho in ("order_filled", "custom_stoploss"):
+        assert gancho in metodos, f"falta {gancho}"
+        assert "_poner_tpsl_en_el_exchange" in metodos[gancho], f"{gancho} ya no pone los niveles en el exchange"
+    # Y en dry-run no se toca el exchange: no hay posicion real que proteger. (ast.unparse normaliza las
+    # comillas a simples, asi que se compara sin ellas.)
+    assert "self.config.get('dry_run', True)" in metodos["_poner_tpsl_en_el_exchange"]

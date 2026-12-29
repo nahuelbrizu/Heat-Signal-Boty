@@ -23,6 +23,10 @@ El valor de f se congela al entrar y viaja en el `enter_tag` (`dch:<f en puntos 
 sobrevive a un reinicio del bot y queda escrito junto al trade en la base de Freqtrade. Es el mismo recurso que usa
 HypothesisBridgeV1 con su vencimiento y ManualV1 con su stop/toma.
 
+Y los dos niveles se ponen ADEMAS como ordenes en el exchange (ver el bloque RET_OK/REVALIDA_S mas abajo): los
+callbacks locales solo valen mientras el proceso este vivo, y este bot ya se murio una vez sin que nadie se
+enterara por doce dias.
+
 POR QUE: la v1 cerro 30 operaciones, TODAS perdedoras, siempre por `canal`. Cuando el canal se da vuelta el precio
 ya recorrio el ancho del canal en contra, asi que esa era la perdida MINIMA de cada salida; y las ganadoras nunca
 cerraban (seguian abiertas hasta 19 dias). El stop corta antes en los casos malos y el objetivo cobra los buenos
@@ -38,13 +42,17 @@ Solo libreria estandar + numpy/pandas + la interfaz de Freqtrade (el venv de Fre
 
 from __future__ import annotations
 
+import logging
 import re
+import time
 from datetime import datetime
 
 import pandas as pd
 from DonchianEnsembleV1 import DonchianEnsembleV1, is_manual_tag, manual_exit_reason
 from freqtrade.persistence import Trade
 from freqtrade.strategy import stoploss_from_open
+
+logger = logging.getLogger(__name__)
 
 # Copia literal de heatsignal/lab/sltp.py (SL_ATR, ATR_N, SL_MIN, SL_MAX, RR). Un test compara los dos lados.
 SL_ATR = 3.0
@@ -56,6 +64,44 @@ RR = 2.0
 TAG_RE = re.compile(r"^dch:([0-9]{3,5})$")
 EXIT_TARGET = "objetivo"
 EXIT_BAD_TAG = "dch_tag_invalido"
+
+# --- stop y objetivo COMO ORDENES EN EL EXCHANGE -----------------------------------------------------------
+# custom_stoploss y custom_exit solo corren mientras el proceso de Freqtrade este vivo. El 2026-12-15 este
+# mismo bot se murio con 53 min de desfasaje de reloj (InvalidNonce) y nadie se entero por doce dias: en esa
+# ventana las posiciones habrian quedado sin ninguna proteccion. Y el 2026-12-29 se vieron tres posiciones
+# abiertas en Bybit con stopLoss='' y takeProfit='': los niveles existian solo en memoria del bot.
+#
+# Freqtrade sabe poner el stop en el exchange (`stoploss_on_exchange`) pero NO el objetivo: `takeProfit` no
+# aparece una sola vez en todo el paquete (verificado en 2026.9). Asi que los dos van por la misma via nativa
+# de Bybit, `POST /v5/position/trading-stop`, que los deja pegados a la posicion (es lo que muestra la pantalla
+# de Bybit como TP/SL). Una sola llamada, un solo mecanismo: con `stoploss_on_exchange` ademas habria DOS stops
+# compitiendo y una orden reduce-only colgada cuando dispara cualquiera de los dos.
+#
+# Los callbacks locales se dejan como estan: son la segunda linea de defensa si la llamada al exchange falla.
+RET_OK = frozenset({0, 34040})  # 34040 = "not modified": ya estaban puestos con estos mismos valores
+REVALIDA_S = 900.0              # se reintenta cada 15 min aunque haya dado bien: si alguien los borro, vuelven
+RET_RE = re.compile(r'"retCode"\s*:\s*(-?\d+)')
+
+
+def niveles_tpsl(open_rate: float, f: float, is_short: bool) -> tuple[float, float]:
+    """(stop, objetivo) absolutos. Misma regla que custom_stoploss/custom_exit, sobre el precio de entrada."""
+    lado = -1.0 if is_short else 1.0
+    return open_rate * (1 - lado * f), open_rate * (1 + lado * RR * f)
+
+
+def codigo_ret(texto: str) -> int | None:
+    """retCode de un error de ccxt, que llega como texto. None si el mensaje no trae ninguno."""
+    m = RET_RE.search(str(texto))
+    return int(m.group(1)) if m else None
+
+
+def hay_que_aplicar(previo: tuple[str, str, float] | None, sl: str, tp: str, ahora: float,
+                    revalida: float = REVALIDA_S) -> bool:
+    """True si hay que llamar al exchange: nunca se aplico, cambiaron los niveles, o vencio la revalidacion."""
+    if previo is None:
+        return True
+    sl_viejo, tp_viejo, visto = previo
+    return (sl_viejo, tp_viejo) != (sl, tp) or (ahora - visto) >= revalida
 
 
 def atr_wilder(df: pd.DataFrame, n: int = ATR_N) -> pd.Series:
@@ -109,6 +155,62 @@ class DonchianEnsembleV2(DonchianEnsembleV1):
     position_adjustment_enable = False   # sin piramidar ni rebalancear (la v1 si lo hace)
     max_entry_position_adjustment = 0
 
+    def __init__(self, config: dict) -> None:
+        super().__init__(config)
+        # trade_id -> (stop, objetivo, cuando se confirmo). Solo cache: si se pierde (reinicio), la proxima
+        # vuelta de custom_stoploss los vuelve a mandar y Bybit contesta 34040 si ya estaban.
+        self._tpsl: dict[int, tuple[str, str, float]] = {}
+
+    def _poner_tpsl_en_el_exchange(self, trade: Trade) -> None:
+        """Deja el stop y el objetivo pegados a la posicion en Bybit. No levanta: si falla, quedan los
+        callbacks locales y se reintenta en la vuelta siguiente, con el motivo en el log."""
+        if self.config.get("dry_run", True):
+            return  # en dry-run no hay posicion que proteger; los callbacks locales alcanzan
+        if is_manual_tag(trade.enter_tag):
+            return  # las manuales del panel tienen su propio manejo (manual_exit_reason)
+        f = decode_tag(trade.enter_tag)
+        if f is None or not trade.open_rate or trade.id is None:
+            return
+        ex = getattr(self.dp, "_exchange", None)
+        api = getattr(ex, "_api", None)
+        if api is None or getattr(api, "id", "") != "bybit":
+            return  # otro exchange: trading-stop es de la API v5 de Bybit
+        sl, tp = niveles_tpsl(float(trade.open_rate), f, bool(trade.is_short))
+        try:
+            sl_s = str(ex.price_to_precision(trade.pair, sl))
+            tp_s = str(ex.price_to_precision(trade.pair, tp))
+            simbolo = api.market(trade.pair)["id"]
+        except Exception as exc:  # par sin mercado cargado todavia
+            logger.warning("tpsl %s: no se pudo armar el pedido (%s)", trade.pair, exc)
+            return
+        ahora = time.time()
+        if not hay_que_aplicar(self._tpsl.get(trade.id), sl_s, tp_s, ahora):
+            return
+        try:
+            resp = api.privatePostV5PositionTradingStop({
+                "category": "linear", "symbol": simbolo, "tpslMode": "Full", "positionIdx": 0,
+                "stopLoss": sl_s, "takeProfit": tp_s, "slTriggerBy": "LastPrice", "tpTriggerBy": "LastPrice"})
+            codigo = int(resp.get("retCode") or 0)
+        except Exception as exc:
+            # ccxt levanta con el cuerpo de Bybit adentro: 34040 ("not modified") es exito, no una falla.
+            codigo = codigo_ret(exc) if codigo_ret(exc) is not None else -1
+            if codigo not in RET_OK:
+                logger.warning("tpsl %s: Bybit rechazo stop=%s objetivo=%s (%s)", trade.pair, sl_s, tp_s,
+                               str(exc)[:200])
+                return
+        if codigo in RET_OK:
+            if self._tpsl.get(trade.id) is None:
+                logger.info("tpsl %s: stop=%s objetivo=%s puestos en el exchange", trade.pair, sl_s, tp_s)
+            self._tpsl[trade.id] = (sl_s, tp_s, ahora)
+        else:
+            logger.warning("tpsl %s: retCode %s al poner stop=%s objetivo=%s", trade.pair, codigo, sl_s, tp_s)
+
+    def order_filled(self, pair: str, trade: Trade, order, current_time: datetime, **kwargs) -> None:
+        # Se llama para TODA orden que se llena (entrada, salida, stop, ajuste); los niveles se ponen cuando
+        # la posicion recien nace, que es el momento en que queda desprotegida.
+        if getattr(order, "ft_order_side", None) == trade.entry_side:
+            self._poner_tpsl_en_el_exchange(trade)
+
     def populate_indicators(self, dataframe: pd.DataFrame, metadata: dict) -> pd.DataFrame:
         dataframe = super().populate_indicators(dataframe, metadata)
         dataframe["atr"] = atr_wilder(dataframe)
@@ -149,6 +251,10 @@ class DonchianEnsembleV2(DonchianEnsembleV1):
         (relativa al precio actual) y se encarga del apalancamiento."""
         if is_manual_tag(trade.enter_tag):
             return -0.99  # operacion manual del panel: su stop lo maneja manual_exit_reason, no la estrategia
+        # Se cura solo: esto corre en cada vuelta del bot para cada operacion abierta, asi que si la llamada de
+        # order_filled fallo, el bot se reinicio o alguien borro el TP/SL a mano, vuelven a quedar puestos. La
+        # cache de `hay_que_aplicar` evita pegarle a la API en cada iteracion: como mucho una vez cada 15 min.
+        self._poner_tpsl_en_el_exchange(trade)
         f = decode_tag(trade.enter_tag)
         if f is None:
             return -0.99  # tag ilegible: no se inventa un stop; custom_exit la cierra en esta misma iteracion
