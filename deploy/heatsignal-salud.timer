@@ -1,0 +1,13 @@
+# Cada 5 min, en el minuto 3 de cada tramo: a proposito LEJOS de :00, :02 y :07, donde ya se enciman paperbot,
+# macro, desks y alerts. RandomizedDelaySec para no sumarse a la avalancha si algo se corre.
+[Unit]
+Description=HeatSignal: revision de salud cada 5 min
+
+[Timer]
+OnCalendar=*-*-* *:03/5:00 UTC
+RandomizedDelaySec=45
+AccuracySec=15s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

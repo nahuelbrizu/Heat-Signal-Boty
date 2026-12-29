@@ -4,6 +4,7 @@ cerradas, corrida completa con una base historica sintetica y las rutas del pane
 from __future__ import annotations
 
 import sqlite3
+import time
 from pathlib import Path
 
 import httpx
@@ -119,9 +120,13 @@ async def test_panel_alert_routes(tmp_path: Path) -> None:
     from heatsignal.api.panel import PanelContext, create_panel_app
     from heatsignal.ingestion.health import HealthRegistry
 
+    # Fecha relativa a propsito: /api/alerts topea `hours` en 30 dias y el T0 fijo del modulo ya los paso (la
+    # prueba empezo a fallar sola el 2026-12-18, sin que cambiara ni el codigo ni el test).
+    ahora = int(time.time() * 1000)
+    hora = ahora - ahora % (60 * MIN) - 2 * 60 * MIN  # hace ~2 h, alineado a la hora como T0
     db = tmp_path / "alerts.sqlite"
     st = AlertStore(db)
-    st.record_run("r1", "ok", window=(T0 - 5 * MIN, T0), alerts=[_alert(t=T0)])
+    st.record_run("r1", "ok", window=(hora - 5 * MIN, hora), alerts=[_alert(t=hora)])
     st.close()
     ctx = PanelContext(health=HealthRegistry(), alerts_db=db)
     H = {"X-HeatSignal-Action": "1"}

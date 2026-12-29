@@ -1,0 +1,17 @@
+# Vigilancia de servicios y bots (ops/salud.py): detecta caidas, cuelgues, bucles de reinicio y errores fatales
+# en los logs de Freqtrade. Deja los episodios en data/salud.sqlite; el panel los muestra en Sistema.
+# Si HEATSIGNAL_SALUD_WEBHOOK esta definido, avisa ahi los problemas NUEVOS (solo los nuevos).
+# Instalar: cp deploy/heatsignal-salud.{service,timer} ~/.config/systemd/user/
+#           systemctl --user daemon-reload && systemctl --user enable --now heatsignal-salud.timer
+[Unit]
+Description=HeatSignal: salud de los servicios y los bots (una pasada)
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/home/nahue/heatsignal/.env
+Environment=PYTHONPATH=/home/nahue/heatsignal/backend/src
+Environment=HEATSIGNAL_DATA_DIR=/home/nahue/heatsignal/data
+ExecStart=/home/nahue/heatsignal/backend/.venv/bin/python -m heatsignal.ops.salud
+# Barato y de solo lectura, pero no tiene por que competir con la ingesta.
+Nice=10
+TimeoutStartSec=3min
