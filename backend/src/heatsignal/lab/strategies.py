@@ -1597,6 +1597,70 @@ SLTP_V2 = tuple(sltp_id(b) for b in SLTP_BASES)
 
 
 # =====================================================================================================
+# SL/TP con la banda RECALIBRADA por temporalidad (-v3, 2026-12-30). Las -v2 quedan congeladas.
+#
+# La banda [8 %, 20 %] de las -v2 se eligio el 2026-10-26 sin medir. Medida despues sobre 439 dias y 7
+# simbolos (4,4 M de velas de 1m propias), resulta estar bien calibrada SOLO para velas diarias; en todo lo
+# demas la operacion nace con niveles inalcanzables:
+#
+#     ATR de 1h  -> banda real [1,43 %, 4,10 %]: el piso de 8 % es casi el DOBLE de su techo
+#     ATR de 4h  -> banda real [3,60 %, 8,36 %]: el piso de 8 % queda sobre el percentil 75
+#     ATR de 1D  -> banda real [10,37 %, 21,90 %]: ahi si, la banda vieja la rodea
+#
+# Con el stop 2 a 12 veces mas ancho que el movimiento tipico, ni el stop ni el objetivo se tocan nunca. Se
+# vio en los datos: las -v2 llevan 1 a 14 operaciones CERRADAS en 40 dias, contra 18 a 123 de sus v1. No es
+# que duren mas; no cierran. O sea que el SL/TP obligatorio que pidio el usuario nunca se probo de verdad
+# fuera de la temporalidad diaria.
+#
+# La banda se ata a la temporalidad del ATR (`atr_timeframe`), NO a la de la estrategia: una estrategia de
+# 5min calcula su ATR sobre velas de 1h, asi que su banda tiene que ser la de 1h. Atarla a la de la
+# estrategia seria repetir el mismo error con otra cara.
+#
+# Se versiona en vez de editar las -v2 (CLAUDE.md, anti-p-hacking): cambiar la banda cambia el spec_hash, y
+# las -v2 ya estaban pre-registradas. Las -v3 nacen `backtestable=True`, que es la diferencia que las hace
+# utiles: las -v2 eran solo hacia adelante y por eso tienen 40 dias de muestra en vez de 439.
+# =====================================================================================================
+
+
+def sltp_id_v3(base_id: str) -> str:
+    if not base_id.endswith("-v1"):
+        raise ValueError(f"{base_id}: la -v3 con SL/TP se arma desde una -v1")
+    return base_id[:-3] + "-v3"
+
+
+def _sltp_specs_v3() -> dict[str, tuple[Spec, Rule]]:
+    out: dict[str, tuple[Spec, Rule]] = {}
+    for base in SLTP_BASES:
+        b = CATALOG[base][0]
+        sid = sltp_id_v3(base)
+        tf_atr = _sltp.atr_timeframe(b.timeframe, b.params)
+        lo, hi = _sltp.banda(tf_atr)
+        params = {"base": base, "base_hash": b.spec_hash(), **_sltp.params_para(tf_atr),
+                  **{k: b.params[k] for k in b.grid}}
+        out[sid] = (Spec(
+            sid, b.family,
+            f"{base} con SL/TP obligatorio y la banda del stop calibrada para el ATR de {tf_atr}: mismas entradas "
+            "que la v1; sale SOLO por stop a 3 ATR(14) (recortado a "
+            f"[{100 * lo:.2f} %, {100 * hi:.2f} %] del precio de entrada) o por objetivo al doble de esa distancia "
+            "(1:2), lo que toque primero una vela 1m (empate -> stop). Sin salida por tiempo, senal ni rebalanceo; "
+            "una operacion por vez por simbolo"
+            + (" y por componente (cada una con su stop y objetivo)" if "components" in b.params else "")
+            + ". El stop siempre queda a <= 50 % de la distancia a la liquidacion (aislado). Identica a la -v2 en "
+            "todo lo demas: lo unico que cambia es el recorte.",
+            b.timeframe, b.direction, "hasta stop/objetivo", params, grid=dict(b.grid), needs=b.needs,
+            backtestable=True,
+            source="misma regla que la -v2 (pedido del usuario 2026-10-26) con la banda recalibrada el 2026-12-30 "
+                   f"sobre 439 dias y 7 simbolos: (p10, p90) de 3*ATR(14)/precio en {tf_atr}, con piso al mayor "
+                   "entre el p10 y 5 veces el costo de ida y vuelta (14 bps). Los numeros salen de medir, no de "
+                   "elegir; las -v2 quedan congeladas para poder comparar las dos calibraciones."), sltp_v2)
+    return out
+
+
+CATALOG.update(_sltp_specs_v3())
+SLTP_V3 = tuple(sltp_id_v3(b) for b in SLTP_BASES)
+
+
+# =====================================================================================================
 # Lote 7 (2026-10-26, decisions.md "Lote 7: grilla"; research/infinity-grid.md): grilla long con stop por compra
 # (como las -v2). Pre-registrada por el usuario antes de cualquier resultado. Regla en `lab/grilla.py`.
 # =====================================================================================================

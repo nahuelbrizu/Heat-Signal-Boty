@@ -317,6 +317,41 @@ for _b in SLTP_BASES:
     }
 
 
+
+
+# -v3 (2026-12-30): la misma regla con la banda del stop CALIBRADA por temporalidad. La banda [8 %, 20 %] de las
+# -v2 se eligio sin medir y esta bien solo para velas diarias; con ATR de 1h la banda real es [1,43 %, 4,10 %],
+# asi que el piso de 8 % era casi el DOBLE de su techo y ni el stop ni el objetivo se tocaban nunca (las -v2
+# llevan 1 a 14 operaciones CERRADAS en 40 dias contra 18 a 123 de sus v1: no duran mas, no cierran).
+#
+# La banda sigue a la temporalidad del ATR, no a la de la estrategia: una base de 5min calcula su ATR sobre
+# velas de 1h (`sltp.atr_timeframe`), asi que le toca la banda de 1h.
+#
+# Los numeros van como literales porque este modulo NO puede importar pandas ni numpy (lo carga el panel y hay
+# un test que lo bloquea), y `lab/sltp.py` los trae. `test_sltp_v3.py` ata los dos lados: si se separan, falla.
+BANDA_V3 = {"1h": (0.01433, 0.04100), "1D": (0.10367, 0.21895)}
+# Bases cuyo ATR es de 1h; el resto usa el de 1D. Sale de `sltp.atr_timeframe` y un test lo verifica.
+ATR_1H_V3 = frozenset({"tsmom-diario-v1", "low-vol-xs-v1", "pares-eth-btc-v1", "rango-reversion-v1",
+                       "reversion-xs-1h-v1", "funding-prepago-v1"})
+
+for _b in SLTP_BASES:
+    _tf = "1h" if _b in ATR_1H_V3 else "1D"
+    _lo, _hi = BANDA_V3[_tf]
+    _v2 = EXITS[_b[:-3] + "-v2"]
+    EXITS[_b[:-3] + "-v3"] = {
+        **_v2,
+        "stop": {**_v2["stop"],
+                 "base": f"precio de entrada − 3 ATR(14) de {_tf}, con piso {100 * _lo:.2f} % y techo "
+                         f"{100 * _hi:.2f} % del precio (banda medida sobre 439 días, no elegida)"},
+        "take_profit": {**_v2["take_profit"]},
+        "base_v1": _b,
+        # La ficha tiene tope de 140 caracteres (lo ata un test): el porque largo vive en el comentario de
+        # arriba y en el `source` de la spec, no aca.
+        "nota": (f"Entradas de la v1; sale sólo por stop u objetivo. Banda del ATR de {_tf}, medida; la -v2 "
+                 "usaba [8 %, 20 %]." + (" Una operación por componente." if "familia" in _b else "")),
+    }
+
+
 # Lote 7 (2026-10-26): grilla long con stop por compra. Cada compra (1/5 del capital del simbolo) sale por su objetivo
 # (+1 escalon) o por su stop; la posicion del simbolo es la suma de las compras abiertas.
 for _g in ("grilla-long-v1", "grilla-long-lateral-v1"):
