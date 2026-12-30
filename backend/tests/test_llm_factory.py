@@ -286,3 +286,123 @@ def test_vertex_express_key_routes_gemini_through_vertex(monkeypatch) -> None:
     assert all(getattr(m, "vertexai", None) is True for m in llms.strong.models + llms.cheap.models)
     monkeypatch.setenv("GOOGLE_API_KEY", "AIza-test-no-real")
     assert not any(getattr(m, "vertexai", None) for m in make_llms().strong.models)
+
+
+# ------------------------------------------------------------------- el camino SINCRONICO (mesa de traders)
+
+
+def test_the_sync_path_exists_and_falls_back_like_the_async_one() -> None:
+    """La mesa de traders (`desks/job.py`) es codigo SINCRONICO: llama `with_structured_output(...).invoke(...)`.
+
+    Y `make_llms` devuelve SIEMPRE un FallbackChatModel, nunca el modelo pelado, asi que todos los pedidos de la
+    mesa caen aca. Sin un `invoke` propio levantaba `AttributeError: '_FallbackStructured' object has no
+    attribute 'invoke'` en cada ronda: 100 errores y 18 dias sin una sola decision, del 2026-12-11 al 2026-12-29,
+    con el panel mostrando "error" cada 2 horas. El bug no lo encontro ningun test porque todos usaban ainvoke.
+    """
+    from langchain_core.runnables import RunnableLambda
+
+    from heatsignal.agents import llm_factory
+    from heatsignal.agents.debate import SymbolArgument
+    from heatsignal.agents.llm_factory import FallbackChatModel
+
+    llm_factory._cooldown_until.clear()
+    llm_factory._hard_cooldown.clear()
+    calls: list[str] = []
+
+    class M:
+        def __init__(self, name: str, fail: bool) -> None:
+            self.model, self.fail = name, fail
+
+        def with_structured_output(self, schema, **kw):
+            def run(msgs):
+                calls.append(self.model)
+                if self.fail:
+                    raise RuntimeError("credit balance is too low")
+                return schema(symbol="XRP-USDT", argument="ok", strength=0.5)
+            return RunnableLambda(run)
+
+    st = FallbackChatModel(M("anthropic", True), M("gemini", False)).with_structured_output(SymbolArgument)
+    assert hasattr(st, "invoke"), "la mesa de traders lo llama asi; sin esto no hay mesa"
+    assert st.invoke(["hola"]).symbol == "XRP-USDT"
+    assert calls == ["anthropic", "gemini"]  # mismo fallback que por ainvoke
+    llm_factory._cooldown_until.clear()
+    llm_factory._hard_cooldown.clear()
+
+
+def test_the_sync_path_raises_the_same_error_when_every_model_fails() -> None:
+    """Si fallan todos tiene que explotar con el error de CADA uno, no devolver None en silencio: la mesa anota
+    ese texto en su registro y es lo unico que se ve despues en el panel."""
+    from langchain_core.runnables import RunnableLambda
+
+    from heatsignal.agents import llm_factory
+    from heatsignal.agents.debate import SymbolArgument
+    from heatsignal.agents.llm_factory import AllProvidersFailedError, FallbackChatModel
+
+    llm_factory._cooldown_until.clear()
+    llm_factory._hard_cooldown.clear()
+
+    class M:
+        def __init__(self, name: str) -> None:
+            self.model = name
+
+        def with_structured_output(self, schema, **kw):
+            def run(msgs):
+                raise RuntimeError("credit balance is too low")
+            return RunnableLambda(run)
+
+    with pytest.raises(AllProvidersFailedError) as err:
+        FallbackChatModel(M("a"), M("b")).with_structured_output(SymbolArgument).invoke(["x"])
+    assert "a#1: RuntimeError" in str(err.value) and "b#1: RuntimeError" in str(err.value)
+    llm_factory._cooldown_until.clear()
+    llm_factory._hard_cooldown.clear()
+
+
+def test_sync_and_async_share_one_retry_policy() -> None:
+    """`invoke` y `ainvoke` son el mismo recorrido con distinta mecanica. La politica (a quien saltear, cuando
+    reintentar, cuando enfriar) vive en `_saltear` y `_tras_fallo`, una sola vez: si estuviera copiada, un
+    cambio en los enfriamientos se aplicaria a la mitad del sistema y nadie lo notaria hasta un apagon.
+    """
+    import inspect
+
+    from heatsignal.agents.llm_factory import _FallbackStructured
+
+    for metodo in ("invoke", "ainvoke"):
+        cuerpo = inspect.getsource(getattr(_FallbackStructured, metodo))
+        assert "self._saltear(" in cuerpo, f"{metodo} no usa la politica compartida de salteo"
+        assert "self._tras_fallo(" in cuerpo, f"{metodo} no usa la politica compartida de fallas"
+    # Y el reintento con el mismo modelo tiene que existir en los dos (uno bloquea, el otro cede el loop).
+    assert "time.sleep(espera)" in inspect.getsource(_FallbackStructured.invoke)
+    assert "await asyncio.sleep(espera)" in inspect.getsource(_FallbackStructured.ainvoke)
+
+
+def test_sync_path_retries_a_transient_error_on_the_same_model(monkeypatch) -> None:
+    """Un 429 se reintenta con el MISMO modelo antes de pasar al siguiente, igual que por ainvoke."""
+    from langchain_core.runnables import RunnableLambda
+
+    from heatsignal.agents import llm_factory
+    from heatsignal.agents.debate import SymbolArgument
+    from heatsignal.agents.llm_factory import FallbackChatModel
+
+    llm_factory._cooldown_until.clear()
+    llm_factory._hard_cooldown.clear()
+    calls: list[str] = []
+
+    class M:
+        def __init__(self, name: str, fallos: int) -> None:
+            self.model, self.quedan = name, fallos
+
+        def with_structured_output(self, schema, **kw):
+            def run(msgs):
+                calls.append(self.model)
+                if self.quedan > 0:
+                    self.quedan -= 1
+                    raise RuntimeError("GoogleRateLimitError 429 RESOURCE_EXHAUSTED")
+                return schema(symbol="XRP-USDT", argument="ok", strength=0.5)
+            return RunnableLambda(run)
+
+    st = FallbackChatModel(M("g35", 1)).with_structured_output(SymbolArgument)
+    st.retry_delays = (0.0,)
+    assert st.invoke(["x"]).symbol == "XRP-USDT"
+    assert calls == ["g35", "g35"], "el transitorio se reintenta con el mismo modelo, no se saltea"
+    llm_factory._cooldown_until.clear()
+    llm_factory._hard_cooldown.clear()

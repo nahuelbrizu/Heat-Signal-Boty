@@ -131,44 +131,101 @@ class _FallbackStructured:
         self.pairs = pairs
         self.retry_delays = retry_delays
 
-    async def ainvoke(self, messages: Any, config: Any = None, **kwargs: Any) -> Any:
-        import asyncio
+    # `invoke` y `ainvoke` son el MISMO recorrido con distinta mecanica (bloqueante o no). Toda la politica
+    # -- a quien saltear y que hacer despues de una falla -- vive en los dos helpers de abajo, una sola vez: si
+    # estuviera copiada en los dos lados, un cambio en los enfriamientos se aplicaria a la mitad del sistema.
 
+    def _saltear(self, i: int, name: str) -> str | None:
+        """Motivo por el que NO se le pide a este modelo, o None si hay que intentarlo.
+
+        Al ultimo de la lista se le pide igual aunque este enfriandose (es eso o no contestar nadie), salvo que
+        el enfriamiento sea duro: ahi se sabe que va a fallar y pedirlo solo gasta tiempo.
+        """
+        import time
+
+        until = _cooldown_until.get(name, 0.0)
+        if until > time.monotonic() and (i < len(self.pairs) - 1 or name in _hard_cooldown):
+            return (f"{name}: en enfriamiento {until - time.monotonic():.0f}s"
+                    + (f" ({_hard_cooldown[name]})" if name in _hard_cooldown else ""))
+        _hard_cooldown.pop(name, None)
+        return None
+
+    def _tras_fallo(self, exc: Exception, name: str, attempt: int) -> float | None:
+        """Segundos a esperar para reintentar con el MISMO modelo, o None para pasar al siguiente.
+
+        Ademas anota los enfriamientos: es la unica copia de esa contabilidad.
+        """
+        import time
+
+        hard = hard_cooldown(exc, time.time())
+        if hard is not None:
+            _cooldown_until[name] = time.monotonic() + hard[0]
+            _hard_cooldown[name] = hard[1]
+            logger.warning("LLM: %s %s; se saltea %.0f min", name, hard[1], hard[0] / 60)
+            return None
+        if is_transient(exc) and attempt < len(self.retry_delays):
+            delay = self.retry_delays[attempt]
+            logger.warning("LLM: %s saturado (%s); reintento en %.0fs", name, type(exc).__name__, delay)
+            return delay
+        if is_transient(exc):
+            _cooldown_until[name] = time.monotonic() + COOLDOWN_S
+            logger.warning("LLM: %s en enfriamiento %.0fs", name, COOLDOWN_S)
+        logger.warning("LLM: fallo %s (%s); paso al siguiente", name, type(exc).__name__)
+        return None
+
+    def _ok(self, name: str, i: int, attempt: int, errors: list[str]) -> None:
+        if i > 0 or attempt > 0:  # contesto un respaldo o un reintento: queda en el log con lo que fallo antes
+            logger.warning("LLM: respondio %s (intento %d; antes: %s)", name, attempt + 1, "; ".join(errors) or "-")
+
+    def invoke(self, messages: Any, config: Any = None, **kwargs: Any) -> Any:
+        """Version sincronica, para los trabajos que no son async.
+
+        TIENE que existir: la mesa de traders (`desks/job.py`) llama `with_structured_output(...).invoke(...)`
+        desde codigo sincronico, y `make_llms` devuelve SIEMPRE un `FallbackChatModel`, asi que siempre cae
+        aca. Sin este metodo la mesa levantaba `AttributeError: '_FallbackStructured' object has no attribute
+        'invoke'` en cada ronda: 100 errores y 18 dias sin una sola decision, del 2026-12-11 al 2026-12-29.
+        """
         import time
 
         errors: list[str] = []
         for i, (name, runnable) in enumerate(self.pairs):
-            until = _cooldown_until.get(name, 0.0)
-            if until > time.monotonic() and (i < len(self.pairs) - 1 or name in _hard_cooldown):
-                errors.append(f"{name}: en enfriamiento {until - time.monotonic():.0f}s"
-                              + (f" ({_hard_cooldown[name]})" if name in _hard_cooldown else ""))
+            motivo = self._saltear(i, name)
+            if motivo is not None:
+                errors.append(motivo)
                 continue
-            _hard_cooldown.pop(name, None)
             for attempt in range(len(self.retry_delays) + 1):
                 try:
-                    out = await runnable.ainvoke(messages, config, **kwargs)
-                    if i > 0 or attempt > 0:
-                        logger.warning("LLM: respondio %s (intento %d; antes: %s)", name, attempt + 1,
-                                       "; ".join(errors) or "-")
+                    out = runnable.invoke(messages, config, **kwargs)
+                    self._ok(name, i, attempt, errors)
                     return out
                 except Exception as exc:  # noqa: BLE001 - cualquier falla pasa al siguiente proveedor
                     errors.append(f"{name}#{attempt + 1}: {type(exc).__name__}: {str(exc)[:160]}")
-                    hard = hard_cooldown(exc, time.time())
-                    if hard is not None:
-                        _cooldown_until[name] = time.monotonic() + hard[0]
-                        _hard_cooldown[name] = hard[1]
-                        logger.warning("LLM: %s %s; se saltea %.0f min", name, hard[1], hard[0] / 60)
+                    espera = self._tras_fallo(exc, name, attempt)
+                    if espera is None:
                         break
-                    if is_transient(exc) and attempt < len(self.retry_delays):
-                        delay = self.retry_delays[attempt]
-                        logger.warning("LLM: %s saturado (%s); reintento en %.0fs", name, type(exc).__name__, delay)
-                        await asyncio.sleep(delay)
-                        continue
-                    if is_transient(exc):
-                        _cooldown_until[name] = time.monotonic() + COOLDOWN_S
-                        logger.warning("LLM: %s en enfriamiento %.0fs", name, COOLDOWN_S)
-                    logger.warning("LLM: fallo %s (%s); paso al siguiente", name, type(exc).__name__)
-                    break
+                    time.sleep(espera)
+        raise AllProvidersFailedError("fallaron todos los modelos -> " + " | ".join(errors))
+
+    async def ainvoke(self, messages: Any, config: Any = None, **kwargs: Any) -> Any:
+        import asyncio
+
+        errors: list[str] = []
+        for i, (name, runnable) in enumerate(self.pairs):
+            motivo = self._saltear(i, name)
+            if motivo is not None:
+                errors.append(motivo)
+                continue
+            for attempt in range(len(self.retry_delays) + 1):
+                try:
+                    out = await runnable.ainvoke(messages, config, **kwargs)
+                    self._ok(name, i, attempt, errors)
+                    return out
+                except Exception as exc:  # noqa: BLE001 - cualquier falla pasa al siguiente proveedor
+                    errors.append(f"{name}#{attempt + 1}: {type(exc).__name__}: {str(exc)[:160]}")
+                    espera = self._tras_fallo(exc, name, attempt)
+                    if espera is None:
+                        break
+                    await asyncio.sleep(espera)
         raise AllProvidersFailedError("fallaron todos los modelos -> " + " | ".join(errors))
 
 
