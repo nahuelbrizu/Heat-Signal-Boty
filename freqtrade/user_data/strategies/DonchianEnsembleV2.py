@@ -111,15 +111,19 @@ def atr_wilder(df: pd.DataFrame, n: int = ATR_N) -> pd.Series:
     return tr.ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
 
 
-def sl_fraction(ref: float, atr: float) -> float | None:
-    """f = clip(3 * ATR / precio, 8 %, 20 %). None si no hay ATR todavia (velas de calentamiento)."""
+def sl_fraction(ref: float, atr: float, lo: float = SL_MIN, hi: float = SL_MAX) -> float | None:
+    """f = clip(3 * ATR / precio, lo, hi). None si no hay ATR todavia (velas de calentamiento).
+
+    `lo`/`hi` son la banda DE ENTRADA: con que recorte se elige f al abrir. Las versiones posteriores la
+    recalibran por temporalidad (ver DonchianEnsembleV3); por eso es parametro y no constante.
+    """
     try:
         ref, atr = float(ref), float(atr)
     except (TypeError, ValueError):
         return None
     if not (ref > 0 and atr > 0) or ref != ref or atr != atr:  # != consigo mismo = NaN
         return None
-    return float(min(max(SL_ATR * atr / ref, SL_MIN), SL_MAX))
+    return float(min(max(SL_ATR * atr / ref, lo), hi))
 
 
 def encode_tag(f: float) -> str:
@@ -127,15 +131,26 @@ def encode_tag(f: float) -> str:
     return f"dch:{int(round(float(f) * 10_000))}"
 
 
+# Rango de SANIDAD del tag, que NO es la banda de entrada. Son dos preguntas distintas y antes estaban
+# mezcladas: "este tag lo escribio esta familia de estrategias?" y "el f entra en la banda que uso HOY para
+# abrir?". El tag es el registro historico de con que nacio la operacion; recalibrar la banda no puede dejar
+# huerfanas a las operaciones ya abiertas. Con la banda de entrada como validador, al bajar el piso de 8 % a
+# 3,6 % (v3) toda operacion vieja con dch:800 habria seguido valida, pero una nueva con dch:525 la habria
+# rechazado la v2 y `custom_exit` la habria cerrado al instante por "tag invalido". Esto lo separa.
+TAG_MIN = 0.0010   # 0,10 %: por debajo, el costo de ida y vuelta (0,14 %) se come el stop entero
+TAG_MAX = 0.30     # 30 %: ninguna version de esta familia pone un stop mas ancho
+
+
 def decode_tag(tag: str | None) -> float | None:
-    """'dch:1234' -> 0.1234; None si no es un tag de esta estrategia (manual, v1 vieja, vacio)."""
+    """'dch:1234' -> 0.1234; None si no es un tag de esta estrategia (manual, v1 vieja, vacio) o si el numero
+    no es una distancia de stop plausible. NO se valida contra la banda de entrada: ver TAG_MIN/TAG_MAX."""
     if not tag:
         return None
     m = TAG_RE.match(str(tag).strip())
     if m is None:
         return None
     f = int(m.group(1)) / 10_000
-    return f if SL_MIN <= f <= SL_MAX else None
+    return f if TAG_MIN <= f <= TAG_MAX else None
 
 
 class DonchianEnsembleV2(DonchianEnsembleV1):
@@ -154,6 +169,12 @@ class DonchianEnsembleV2(DonchianEnsembleV1):
     use_exit_signal = True
     position_adjustment_enable = False   # sin piramidar ni rebalancear (la v1 si lo hace)
     max_entry_position_adjustment = 0
+
+    # Banda DE ENTRADA (con que recorte se elige f al abrir). Va como atributo de clase y no como constante de
+    # modulo para que una version posterior la recalibre cambiando dos numeros y nada mas: la v3 la mueve a la
+    # medida real de 4h. No valida tags viejos; de eso se ocupan TAG_MIN/TAG_MAX.
+    SL_LO = SL_MIN
+    SL_HI = SL_MAX
 
     def __init__(self, config: dict) -> None:
         super().__init__(config)
@@ -215,7 +236,8 @@ class DonchianEnsembleV2(DonchianEnsembleV1):
         dataframe = super().populate_indicators(dataframe, metadata)
         dataframe["atr"] = atr_wilder(dataframe)
         # f de la vela: se decide al cierre, igual que el objetivo de posicion, y se ejecuta en la siguiente.
-        dataframe["sl_f"] = [sl_fraction(c, a) for c, a in zip(dataframe["close"], dataframe["atr"])]
+        dataframe["sl_f"] = [sl_fraction(c, a, self.SL_LO, self.SL_HI)
+                              for c, a in zip(dataframe["close"], dataframe["atr"])]
         return dataframe
 
     def populate_entry_trend(self, dataframe: pd.DataFrame, metadata: dict) -> pd.DataFrame:

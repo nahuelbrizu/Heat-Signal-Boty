@@ -64,6 +64,67 @@ PARAMS: dict[str, float] = {"sl_atr": SL_ATR, "atr_n": ATR_N, "sl_min": SL_MIN, 
 
 _TF = {"1D": "1D", "1d": "1D", "4h": "4h", "1h": "1h"}
 
+# ---- banda de stop POR TEMPORALIDAD (recalibrada el 2026-12-30) -------------------------------------------
+# La banda [8 %, 20 %] de arriba se eligio en 2026-10-26 sin medir, y resulta estar bien calibrada SOLO para
+# velas diarias: medida sobre 439 dias y 7 simbolos (4,4 M de velas de 1m propias), la distancia cruda
+# 3*ATR(14)/precio tiene en 1D un p10 de 10,37 % y un p90 de 21,90 %, casi exactamente esa banda.
+#
+# En 4h, que es donde corre el bot de Bybit, el p50 es 5,25 % y el p90 8,36 %: el piso de 8 % queda POR ENCIMA
+# del percentil 75 (6,70 %), asi que en mas del 80 % de los casos el ATR se descarta y queda un stop plano de
+# 8 %. Se vio en vivo: las 4 posiciones abiertas el 2026-12-30 tenian las cuatro el tag `dch:800` = 8,00 %
+# exacto. Peor aun, con f = 8 % y RR = 2 el objetivo queda a +16 %, inalcanzable para una vela de 4h cuya
+# volatilidad tipica es 1,75 %, mientras que el -8 % se toca facil: una asimetria perdedora que no viene de la
+# estrategia sino de la calibracion.
+#
+# BANDA = (p10, p90) de esa distribucion por temporalidad, con el piso levantado a PISO_COSTO cuando el p10
+# cae por debajo: un stop mas corto que unas pocas veces el costo de ida y vuelta lo decide la comision, no el
+# mercado. Los numeros salen de medir, no de elegir: ver el bloque de abajo y `test_sltp_bandas.py`.
+COSTO_IDA_VUELTA = 0.0014   # 2 x (5 bps de comision + 2 bps de slippage), lab/sim.py:Costs
+PISO_COSTO_X = 5.0          # el stop nunca mas corto que 5 veces el costo de ida y vuelta
+PISO_COSTO = COSTO_IDA_VUELTA * PISO_COSTO_X   # 0,70 %
+
+# (p10, p90) medidos; el piso efectivo lo pone `banda()`. Solo temporalidades que el exchange sirve de verdad:
+# Bybit no tiene 10m, 20m ni 55m (verificado con ccxt el 2026-12-30), asi que no se pueden operar en vivo.
+BANDA_MEDIDA: dict[str, tuple[float, float]] = {
+    "1m": (0.00100, 0.00538),
+    "3m": (0.00214, 0.00966),
+    "5m": (0.00299, 0.01257),
+    "15m": (0.00603, 0.02143),
+    "30m": (0.00925, 0.02938),
+    "1h": (0.01433, 0.04100),
+    "2h": (0.02299, 0.05837),
+    "4h": (0.03603, 0.08355),
+    "1D": (0.10367, 0.21895),
+}
+
+# Temporalidades donde el costo se come la operacion: el stop TIPICO no llega a PISO_COSTO_X veces el costo de
+# ida y vuelta (1m: 0,239 % contra 0,14 % = 1,7x; en TRX y XLM, con 0,24 % de costo, el costo IGUALA al stop
+# entero). No es que rindan poco: con esta regla no pueden ganar. Se rechazan en vez de dejarlas pasar.
+NO_VIABLES = frozenset({"1m", "3m"})
+
+
+def banda(timeframe: str) -> tuple[float, float]:
+    """(piso, techo) de la distancia de stop para esa temporalidad.
+
+    El piso es el mayor entre el p10 medido y PISO_COSTO. Levanta ValueError si la temporalidad no se midio o
+    si el costo la hace inviable: es preferible que falle a la vista a que opere con un stop que no puede ganar.
+    """
+    tf = _TF.get(timeframe, timeframe)
+    if tf in NO_VIABLES:
+        raise ValueError(
+            f"{tf}: el stop tipico no llega a {PISO_COSTO_X:.0f}x el costo de ida y vuelta "
+            f"({100 * COSTO_IDA_VUELTA:.2f} %); con esta regla la comision decide la operacion")
+    if tf not in BANDA_MEDIDA:
+        raise ValueError(f"{tf}: temporalidad sin banda medida; las medidas son {sorted(BANDA_MEDIDA)}")
+    lo, hi = BANDA_MEDIDA[tf]
+    return max(lo, PISO_COSTO), hi
+
+
+def params_para(timeframe: str, base: dict[str, Any] | None = None) -> dict[str, Any]:
+    """`PARAMS` con la banda de esa temporalidad. Es lo que hay que pasarle a `sl_fraction`."""
+    lo, hi = banda(timeframe)
+    return {**(base or PARAMS), "sl_min": lo, "sl_max": hi}
+
 
 class StopBeyondLiquidation(Exception):
     """El stop quedaria detras (o demasiado cerca) del precio de liquidacion: no se opera."""

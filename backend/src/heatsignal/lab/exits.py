@@ -345,6 +345,17 @@ FREQTRADE_EXITS: dict[str, dict[str, Any]] = {
                 "enter_tag al entrar. El −0,20 del atributo es el piso de seguridad (el f más ancho posible): "
                 "custom_stoploss lo aprieta al f real de cada operación.",
     },
+    "DonchianEnsembleV3": {
+        "strategy_id": "donchian-ensemble-v3", "stoploss": -0.08355, "minimal_roi": {"0": 100}, "trailing_stop": False,
+        "nota": "La v2 con la banda del stop RECALIBRADA para 4h (2026-12-30). La banda [8 %, 20 %] se eligió "
+                "sin medir y resulta estar bien calibrada sólo para velas diarias: medido sobre 439 días y 7 "
+                "símbolos, 3·ATR(14)/precio tiene en 4h p50 = 5,25 % y p90 = 8,36 %, así que el piso de 8 % "
+                "quedaba por encima del percentil 75 y en más del 80 % de las operaciones el ATR se descartaba "
+                "(las 4 posiciones abiertas tenían todas el tag dch:800). Con f = 8 % el objetivo quedaba a "
+                "+16 %, inalcanzable en 4h, mientras el −8 % se tocaba fácil: asimetría perdedora de "
+                "calibración, no de estrategia. Banda nueva = (p10, p90) medidos = [3,60 %, 8,36 %]. Todo lo "
+                "demás es idéntico a la v2.",
+    },
     "HypothesisBridgeV1": {
         "strategy_id": None, "stoploss": -0.20, "minimal_roi": {"0": 100.0}, "trailing_stop": False,
         "nota": "Sale por tiempo (custom_exit 'hyp_due' al vencer la hipótesis). Stop de SEGURIDAD −20 %: no es parte de "

@@ -113,9 +113,18 @@ def test_a_tag_that_is_not_ours_is_rejected_instead_of_guessed() -> None:
     """Un tag de otra estrategia no se interpreta: inventarle un stop seria peor que no tenerlo."""
     for malo in (None, "", "donchian", "man:1a2b3c4d:1:200:400", "hyp:1a2b3c4d:1792000000", "dch:", "dch:abc"):
         assert V2.decode_tag(malo) is None
-    # fuera de la banda 8-20 %: no lo pudo haber escrito esta estrategia, asi que no se usa
-    assert V2.decode_tag("dch:700") is None
-    assert V2.decode_tag("dch:2500") is None
+    # Numeros que ninguna version de esta familia pudo escribir: un stop de 0,05 % lo decide la comision y uno
+    # de 50 % no es un stop. Se rechazan por SANIDAD (TAG_MIN/TAG_MAX), no por la banda de entrada.
+    assert V2.decode_tag("dch:005") is None
+    assert V2.decode_tag("dch:5000") is None
+
+    # Y lo que NO se rechaza: un f fuera de la banda de entrada de HOY pero plausible. Antes esto devolvia
+    # None y era un bug esperando: al recalibrar la banda de 4h a [3,60 %, 8,36 %] (v3), una operacion nueva
+    # con dch:525 la habria rechazado la v2 y `custom_exit` la habria cerrado al instante por "tag invalido".
+    # El tag es el registro de con que NACIO la operacion; recalibrar no puede dejarla huerfana.
+    assert V2.decode_tag("dch:525") == pytest.approx(0.0525)   # banda de la v3, leido por la v2
+    assert V2.decode_tag("dch:800") == pytest.approx(0.08)     # banda de la v2, leido por cualquiera
+    assert V2.decode_tag("dch:2500") == pytest.approx(0.25)    # ancho, pero plausible: se respeta
 
 
 # --------------------------------------------------------------------------- configuracion de la clase
