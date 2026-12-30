@@ -85,7 +85,10 @@ def _fake_api(open_trades, *, status=200, down=False):
         name = url.rsplit("/", 1)[-1]
         if status != 200:
             return status, b"{}"
-        body = {"show_config": {"dry_run": True, "state": "running", "strategy": "DonchianEnsembleV1", "version": "2026.9",
+        # stoploss/minimal_roi/trailing_stop van porque el show_config REAL los trae: verificado contra
+        # /api/v1/show_config de Freqtrade 2026.9 el 2026-12-30 (stoploss=-0.2, minimal_roi={"0":100}).
+        body = {"show_config": {"dry_run": True, "state": "running", "strategy": "DonchianEnsembleV2", "version": "2026.9",
+                                "stoploss": -0.2, "minimal_roi": {"0": 100}, "trailing_stop": False,
                                 "api_server": {"password": "NO"}},
                 "health": {"last_process_ts": T0 // 1000 + 100, "bot_start_ts": (T0 - H) // 1000, "bot_startup_ts": (T0 + 10 * H) // 1000},
                 "balance": {"total": 10_050.0, "starting_capital": 10_000.0},
@@ -157,3 +160,31 @@ def test_cli_dump_via_stdin_like_ssh(tmp_path) -> None:
     assert len(out["trades"]) == 3
     res = subprocess.run([sys.executable, "-I", "-", "dump", str(tmp_path / "x.sqlite")], input=src, capture_output=True, text=True)
     assert res.returncode == 3 and json.loads(res.stdout)["missing"] is True
+
+
+def test_the_real_stop_and_roi_of_the_running_bot_survive_the_key_filter(tmp_path) -> None:
+    """El panel tiene que mostrar el stop y el objetivo del bot QUE ESTA CORRIENDO, no los del registro estatico.
+
+    `api_snapshot` recorta `show_config` a `SHOW_CONFIG_KEYS`, y ahi faltaban justamente `stoploss`,
+    `minimal_roi` y `trailing_stop`: se tiraban antes de que `freqtrade_exits` los viera, asi que siempre caia
+    al registro de lab/exits.py y lo etiquetaba "API sin respuesta" -- aunque la API hubiera contestado
+    perfecto. El 2026-12-30 el panel decia eso con `api.ok = true` y `error = null`, y encima mostraba el stop
+    en blanco porque la VM tenia un lab/exits.py viejo, sin la entrada de la v2. Dos fallas tapandose.
+    """
+    from heatsignal.lab.exits import freqtrade_exits
+
+    secrets = tmp_path / "s.json"
+    secrets.write_text(json.dumps({"api_server": {"username": "u", "password": "p"}}))
+    fetch, _ = _fake_api([])
+    cfg = ftdb.api_snapshot("http://x", secrets, fetch=fetch)["show_config"]
+    assert cfg["stoploss"] == -0.2 and cfg["minimal_roi"] == {"0": 100} and cfg["trailing_stop"] is False
+    assert "api_server" not in cfg  # el recorte sigue sacando lo que no corresponde publicar
+
+    f = freqtrade_exits(cfg["strategy"], cfg)
+    assert f["source"] == "api", "con la API respondiendo, el panel no puede decir que no respondio"
+    assert f["stoploss"] == -0.2 and "20" in f["stop_text"]
+
+    # Y sin API sigue andando: cae al registro, que para la v2 tiene el mismo piso de seguridad.
+    sin_api = freqtrade_exits("DonchianEnsembleV2", None)
+    assert sin_api["source"] == "estrategia" and sin_api["stoploss"] == -0.2
+    assert sin_api["nota"] and "objetivo" in sin_api["nota"]

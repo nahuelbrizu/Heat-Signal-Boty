@@ -260,8 +260,15 @@ def read_credentials(secrets_path: str | Path) -> tuple[str, str]:
     return str(cfg["username"]), str(cfg["password"])
 
 
+# `stoploss`, `minimal_roi` y `trailing_stop` TIENEN que estar: son lo que hace que el panel muestre el stop y el
+# objetivo REALES del bot que esta corriendo en vez de los del registro estatico de `lab/exits.py`. Faltaban, asi
+# que `freqtrade_exits` nunca recibia un `stoploss` de la API y siempre caia al registro, etiquetandolo "API sin
+# respuesta" aunque la API hubiera contestado perfecto (visto el 2026-12-30: api.ok=true, error=null, y el panel
+# igual decia que no habia respuesta). Verificado contra /api/v1/show_config de Freqtrade 2026.9: devuelve
+# stoploss=-0.2, minimal_roi={"0":100} y trailing_stop=False.
 SHOW_CONFIG_KEYS = ("version", "strategy_version", "dry_run", "state", "runmode", "strategy", "bot_name", "timeframe",
-                    "stake_currency", "stake_amount", "max_open_trades", "trading_mode", "exchange", "dry_run_wallet")
+                    "stake_currency", "stake_amount", "max_open_trades", "trading_mode", "exchange", "dry_run_wallet",
+                    "stoploss", "minimal_roi", "trailing_stop")
 TRADE_API_KEYS = ("trade_id", "pair", "is_open", "open_date", "open_timestamp", "open_rate", "amount", "stake_amount",
                   "current_rate", "profit_abs", "profit_ratio", "total_profit_abs", "total_profit_ratio",
                   "realized_profit", "funding_fees", "leverage", "nr_of_successful_entries", "nr_of_successful_exits")

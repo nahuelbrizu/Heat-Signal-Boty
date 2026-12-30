@@ -246,10 +246,12 @@ function renderPaper(p, f, ctx, charts) {
   const src = p.source || {};
   const sourceNote = el("p", { class: "small muted" }, "Leído de la base ", el("code", {}, src.db || "—"), " (solo lectura) ", when(src.read_at ? parseMs(src.read_at) : null, true),
     src.api && src.api.ok ? " · API de Freqtrade OK" : " · API de Freqtrade: " + ((src.api && src.api.error) || "sin respuesta"), ". Se refresca cada 30 s.");
+  // Acá iba una frase fija: "Donchian no tiene stop ni objetivo, sale cuando el canal se apaga". Era verdad de la
+  // v1 y quedó mintiendo cuando el bot pasó a DonchianEnsembleV2, que sale SOLO por stop u objetivo. No se
+  // reemplaza por otra frase fija: `ftExitsBlock` ya muestra la nota del registro de la estrategia que está
+  // corriendo de verdad (lab/exits.py), así que decirlo acá además es repetirlo y volver a quedar viejo.
   const exitsCard = card("Cómo sale el bot", "stop y ROI configurados en Freqtrade · cierres por exit_reason",
-    ftExitsBlock(p.exits, p.exit_reasons) || el("p", { class: "muted small" }, "Sin datos de salida."),
-    el("p", { class: "small muted" }, "Igual que el laboratorio: Donchian no tiene stop ni objetivo, sale cuando el canal se apaga (exit_signal). ",
-      "Un «stop_loss» acá sería una diferencia de diseño con el backtest."));
+    ftExitsBlock(p.exits, p.exit_reasons) || el("p", { class: "muted small" }, "Sin datos de salida."));
   return [stats, ...notes, el("div", { class: "stack" }, exitsCard, openCard, el("div", { class: "grid two" }, eqCard, frequiCard(p.frequi && p.frequi.url)), closedCard, pairCard, sourceNote)];
 }
 
