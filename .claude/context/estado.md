@@ -15,7 +15,7 @@ enteros: buscar con grep y leer el tramo. El grafo usa la API de Anthropic (se p
 
 Migrado de la PC (WSL) a una Mac Intel (macOS 12.6, i7 4 núcleos, 16 GB) con `deploy/mac/`; ver
 `migracion-mac.md`. Todo corre en una **VM Ubuntu 24.04 de Lima** (`heatsignal`, QEMU: `vz` exige macOS 13+;
-4 CPU, 8 GiB, disco 60 GiB, arranca al iniciar sesión) como **servicios de usuario** (`systemctl --user`, linger):
+3 CPU, 8 GiB, disco 60 GiB, arranca al iniciar sesión) como **servicios de usuario** (`systemctl --user`, linger):
 - Mismas rutas que en la PC: `~/heatsignal/` (`backend`, `deploy` y `freqtrade` son symlinks al repo), `data/` vino
   en el paquete (hueco de datos del 2026-12-04 al 2026-12-07 04:22 -03), `.env` es el de la PC + `FRED_API_KEY`.
 - Puertos reenviados por Lima a la Mac: panel `127.0.0.1:18001`, FreqUI Donchian `18081`, Freqtrade de hipótesis
@@ -23,6 +23,17 @@ Migrado de la PC (WSL) a una Mac Intel (macOS 12.6, i7 4 núcleos, 16 GB) con `d
 - Límites de memoria subidos con overrides (`~/.config/systemd/user/<unidad>.service.d/memoria.conf`, fuera de git):
   `heatsignal-freqtrade-hyp` 900M/1G (con 500M/550M lo mataba el OOM) e `heatsignal-ingestion` 1500M/1800M
   (tope de trades en memoria subido a 600k en `storage/memory.py`).
+- **Swap de 8 GiB desde el 2026-12-31** (`/swapfile`, en `fstab`, `vm.swappiness=10` en
+  `/etc/sysctl.d/99-heatsignal-swap.conf`). La VM no tenía swap, y sin swap el OOM killer no deja rastro: ni
+  traceback, ni código de salida, ni mensaje. Una corrida del laboratorio con los 7 símbolos murió así el
+  2026-12-30 después de 20 minutos y el archivo de salida sólo tenía los warnings de OpenBLAS; el contador
+  `oom_kill` de `/proc/vmstat` fue lo único que lo delató. `swappiness=10` a propósito: el swap es red de
+  seguridad, no memoria de uso diario — esta VM ya gasta ~62 % del tiempo en kernel por entrada/salida y
+  paginar de rutina la hundiría más.
+- **Memoria del laboratorio** (medida el 2026-12-30 con `/usr/bin/time -v`, `funding-prepago-v3`): pico ≈
+  1,1 GB de base + 0,9 GB por símbolo (1 símbolo 2,0 GB en 6:55; 3 símbolos 3,8 GB en 17:05), así que los 7
+  pedían ≈ 7,4 GB y con los servicios encima no entraban en los 7,9 GB de RAM. Es el OOM que ya avisaba el
+  comentario de `lab/run.py` ("el resultado minuto a minuto de cada combinación pesa GBs").
 - Git en la VM con clave SSH propia (`heatsignal-vm-mac`); identidad `nahuelbrizu`.
 - En la Mac: Homebrew 7 + QEMU 11.1.4 compilado (sin bottles para Monterey; `p11-kit` desde el tap local
   `local/fix` sin tests, que se cuelgan en macOS 12), Lima 2.3.0 binario en `~/.local/lima-2.3.0`,
