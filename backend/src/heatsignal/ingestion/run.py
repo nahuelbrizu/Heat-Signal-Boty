@@ -61,7 +61,7 @@ import os
 import signal
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -148,6 +148,10 @@ class RunConfig:
     ft_demo_db: str = "~/heatsignal/data/freqtrade_bybitdemo.sqlite"
     ft_demo_secrets: str = "~/heatsignal/freqtrade/config.bybitdemo.secrets.json"
     ft_demo_api: str = "http://127.0.0.1:8083"
+    # Bots intradia de Bybit en dry-run (2026-12-31): la regla del canal con horizonte corto, para generar
+    # muestra. Dry-run y no la demo porque la cuenta demo tiene UNA posicion por simbolo y tres bots con
+    # ordenes reales se pisarian el TP/SL. Temporalidad -> puerto de su API; 8083 lo ocupa el de 4h.
+    ft_intradia_ports: dict[str, int] = field(default_factory=lambda: {"30m": 8085, "1h": 8086})
     # operaciones manuales del panel: cuarta instancia dry-run (ManualV1); la demo de Bybit es el otro destino
     ft_manual_api: str = "http://127.0.0.1:18084"
     ft_manual_secrets: str = "~/heatsignal/freqtrade/config.manual.secrets.json"
@@ -488,6 +492,20 @@ def _manual_sources(cfg: Any) -> Any:
     )
 
 
+def _intradia_sources(cfg: RunConfig) -> dict[str, Any]:
+    """Un PaperSources por bot intradia. Mismas convenciones de nombre que el de 4h, derivadas de la
+    temporalidad: base freqtrade_bybit<tf>.sqlite, secreto config.bybit<tf>.secrets.json, API en su puerto."""
+    from ..api.panel import PaperSources
+
+    base = Path(cfg.ft_demo_db).expanduser().parent
+    freq = Path(cfg.ft_demo_secrets).expanduser().parent if cfg.ft_demo_secrets else base
+    return {tf: PaperSources(db_path=base / f"freqtrade_bybit{tf}.sqlite",
+                             secrets_path=freq / f"config.bybit{tf}.secrets.json",
+                             api_url=f"http://127.0.0.1:{port}",
+                             wallet=cfg.paper_wallet)
+            for tf, port in sorted(cfg.ft_intradia_ports.items())}
+
+
 def _macro_db(cfg: RunConfig) -> Path:
     return Path(os.environ.get("HEATSIGNAL_MACRO_DB") or Path(cfg.eval_db).parent / "heatsignal_macro.sqlite")
 
@@ -584,6 +602,7 @@ async def start_panel(
             api_url=cfg.ft_demo_api or None,
             wallet=cfg.paper_wallet,
         ),
+        intradia=_intradia_sources(cfg),
         alerts_db=Path(cfg.eval_db).parent / "alerts.sqlite",
         manual=_manual_sources(cfg),
         health=health,

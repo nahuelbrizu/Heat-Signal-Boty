@@ -139,6 +139,11 @@ class PanelContext:
     hyp_bridge: HypBridgeSources | None = None  # hipotesis de 1h en el Freqtrade de hipotesis (dry-run), solo lectura
     weekly_db: Path | None = None  # heatsignal_eval.sqlite: tabla weekly_reviews (paper/weekly.py), solo lectura
     manual: Any = None  # paper.manual.ManualSources: operaciones manuales (bot manual + demo de Bybit) y su registro
+    # Bots intradia de Bybit (2026-12-31): la misma regla del canal con horizonte corto, en dry-run sobre datos
+    # reales de Bybit. Clave = temporalidad ("30m", "1h"). Es un diccionario y no dos campos para que sumar otra
+    # temporalidad sea una linea de config y nada mas; corren en dry-run porque la cuenta demo tiene UNA sola
+    # posicion por simbolo y con ordenes reales los tres bots se pisarian el TP/SL entre si.
+    intradia: dict[str, PaperSources] = field(default_factory=dict)
 
 
 @dataclass

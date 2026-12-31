@@ -1,0 +1,64 @@
+{
+  "$comment": "HeatSignal - Donchian30mV1 (donchian-intradia-30m-v1) en Bybit, DRY-RUN. Pedido del usuario el 2026-12-31: operar en velas mas chicas para generar mas muestra con que entrenar a los traders. Canales de 20/40/80/160 VELAS de 30m, o sea un horizonte de 3,3 dias contra los 26,7 dias del bot de 4h (config.bybitdemo.json): por eso opera mucho mas seguido. POR QUE DRY-RUN Y NO LA DEMO: la cuenta demo de Bybit tiene UNA sola posicion por simbolo, asi que si este bot y el de 4h estan los dos largos en BTC, Bybit las fusiona y cada uno le pisa el TP/SL al otro (tpslMode 'Full' aplica a la posicion entera); cuando salta uno, cierra la de los dos. En dry-run los precios son los reales de Bybit y el llenado lo simula Freqtrade: cero ordenes, cero choque. El de 4h sigue mandando ordenes de verdad y es el control de ejecucion real. Sin claves: dry-run solo lee datos publicos. Usuario/clave de FreqUI y api_server en config.bybit30m.secrets.json (fuera de git), generado con deploy/gen-freqtrade-intradia-secrets.sh. stoploss -0.02938 = el techo de la banda medida para 30m; custom_stoploss lo aprieta al f real de cada operacion.",
+  "strategy": "Donchian30mV1",
+  "dry_run": true,
+  "stake_currency": "USDT",
+  "stake_amount": "unlimited",
+  "tradable_balance_ratio": 0.99,
+  "max_open_trades": 7,
+  "trading_mode": "futures",
+  "margin_mode": "isolated",
+  "timeframe": "30m",
+  "cancel_open_orders_on_exit": false,
+  "unfilledtimeout": {
+    "entry": 10,
+    "exit": 10,
+    "unit": "minutes"
+  },
+  "entry_pricing": {
+    "price_side": "other",
+    "use_order_book": true,
+    "order_book_top": 1
+  },
+  "exit_pricing": {
+    "price_side": "other",
+    "use_order_book": true,
+    "order_book_top": 1
+  },
+  "order_types": {
+    "entry": "market",
+    "exit": "market",
+    "stoploss": "market",
+    "stoploss_on_exchange": false
+  },
+  "exchange": {
+    "name": "bybit",
+    "pair_whitelist": [
+      "BTC/USDT:USDT",
+      "SOL/USDT:USDT",
+      "XRP/USDT:USDT",
+      "ETH/USDT:USDT",
+      "XLM/USDT:USDT",
+      "BNB/USDT:USDT",
+      "TRX/USDT:USDT"
+    ],
+    "ccxt_config": {
+      "options": {
+        "adjustForTimeDifference": true,
+        "recvWindow": 10000
+      }
+    }
+  },
+  "pairlists": [
+    {
+      "method": "StaticPairList"
+    }
+  ],
+  "bot_name": "heatsignal-donchian-intradia-30m",
+  "initial_state": "running",
+  "internals": {
+    "process_throttle_secs": 30
+  },
+  "available_capital": 10000,
+  "dry_run_wallet": 10000
+}

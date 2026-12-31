@@ -1913,6 +1913,52 @@ def register_api(app: FastAPI, ctx: PanelContext, build_id: str) -> None:  # noq
 
         return await _paper_cached("demo", 10.0, work)
 
+    # Temporalidad -> (etiqueta, clase de Freqtrade). La ficha de salidas de cada clase vive en lab/exits.py
+    # (FREQTRADE_EXITS) y un test la compara con el archivo de la estrategia, asi que aca solo va el nombre.
+    INTRADIA_BOTS = {"30m": ("Bybit 30m (dry-run)", "Donchian30mV1"),
+                     "1h": ("Bybit 1h (dry-run)", "Donchian1hV1")}
+    INTRADIA_LABEL = {k: v[0] for k, v in INTRADIA_BOTS.items()}
+
+    @app.get("/api/paper/intradia")
+    async def paper_intradia_list() -> dict[str, Any]:
+        """Que bots intradia hay configurados, para que el panel sepa cuales pedir sin tenerlos hardcodeados."""
+        return {"bots": [{"clave": k, "label": INTRADIA_LABEL.get(k, k), "estrategia": INTRADIA_BOTS.get(k, (None, None))[1],
+                          "configurado": Path(src.db_path).is_file()}
+                         for k, src in sorted(ctx.intradia.items())]}
+
+    @app.get("/api/paper/intradia/{clave}")
+    async def paper_intradia(clave: str) -> dict[str, Any]:
+        """La regla del canal con HORIZONTE CORTO, en dry-run sobre datos reales de Bybit (2026-12-31).
+
+        Por que dry-run y no la demo: la cuenta demo de Bybit tiene UNA posicion por simbolo, asi que tres bots
+        con ordenes reales se pisarian el TP/SL entre si (tpslMode 'Full' aplica a la posicion entera). El de 4h
+        sigue mandando ordenes de verdad y es el control de ejecucion; estos dos existen para generar muestra.
+        """
+        src = ctx.intradia.get(clave)
+        if src is None:
+            raise HTTPException(status_code=404, detail=f"no hay bot intradia '{clave}'; hay {sorted(ctx.intradia)}")
+        setup = [f"systemctl --user enable --now heatsignal-freqtrade-bybit{clave}",
+                 "No necesita claves de Bybit: es dry-run y solo lee datos publicos. El usuario y la clave de "
+                 f"FreqUI se generan con deploy/gen-freqtrade-intradia-secrets.sh {clave}."]
+        if not Path(src.db_path).is_file():
+            return {"configured": False, "db": str(src.db_path), "setup": setup}
+
+        def work() -> dict[str, Any]:
+            from ..paper import freqtrade_db as ftdb
+
+            d = _paper_dump(src)
+            api = ftdb.api_snapshot(src.api_url, src.secrets_path, fetch=src.fetch) if src.api_url else \
+                {"ok": False, "url": None, "error": "API del bot intradia no configurada"}
+            state = ftdb.paper_state(d, api=api, wallet_start=src.wallet)
+            return json_safe({"configured": True, "clave": clave, "label": INTRADIA_LABEL.get(clave, clave),
+                              **state,
+                              "nota": f"Canales de 20/40/80/160 VELAS de {clave}: el horizonte es "
+                                      f"{'3,3 dias' if clave == '30m' else '6,7 dias'} en vez de los 26,7 del bot de "
+                                      "4h, por eso opera mucho mas seguido. Dry-run: precios reales de Bybit, "
+                                      "llenado simulado por Freqtrade (no mide slippage; eso lo mide el de 4h)."})
+
+        return await _paper_cached(f"intradia_{clave}", 10.0, work)
+
     @app.get("/api/paper/hypotheses")
     async def paper_hypotheses() -> Any:
         """Hipotesis de 1h mandadas al Freqtrade de hipotesis (dry-run) y su comparacion con la resolucion."""

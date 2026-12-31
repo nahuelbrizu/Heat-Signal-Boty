@@ -37,7 +37,7 @@ const pairName = (s) => s ? toSym(s) : DASH;
 export async function mount(root, ctx) {
   const q = ctx.route.query;
   const f = { symbol: q.get("symbol") || "", result: q.get("result") || "", since: q.get("since") || "" };
-  const head = pageHead("Paper trading", "Freqtrade en dry-run de donchian-ensemble-v1 y, abajo, las hipótesis de 1h en una segunda instancia: dinero simulado, precios reales de Binance. Arriba, tus operaciones manuales (bot manual propio o demo de Bybit) con revisión de riesgo.",
+  const head = pageHead("Paper trading", "Freqtrade en dry-run de donchian-ensemble-v1 y, abajo, las hipótesis de 1h en una segunda instancia: dinero simulado, precios reales de Binance. Arriba, tus operaciones manuales (bot manual propio o demo de Bybit) con revisión de riesgo. En «Intradía 30m/1h», la misma regla del canal con horizonte corto para generar más muestra.",
     el("a", { class: "btn", href: ctx.href("paperbot") }, "Bot paper propio →"));
   const top = el("div", {}, loading());
   const demoBox = el("div", {}, loading("Cargando la demo de Bybit…"));
@@ -46,11 +46,15 @@ export async function mount(root, ctx) {
   const hypBox = el("div", { class: "stack", style: { marginTop: "24px" } }, loading("Cargando las hipótesis en Freqtrade…"));
   // Operaciones manuales (2026-12-08): bot manual (dry-run propio) y demo de Bybit, con revision de riesgo
   const manualBox = el("div", { class: "stack" });
+  // Intradia de Bybit (2026-12-31): la misma regla del canal con horizonte corto, en dry-run. Existen para
+  // generar muestra con que entrenar: el bot de 4h cierra pocas operaciones porque su canal mide 26,7 dias.
+  const intraBox = el("div", { class: "stack" }, loading("Cargando los bots intradía…"));
   hypBox.style.marginTop = "0";
   clear(root, head, tabs("paper", [
     { id: "manual", label: "Operaciones manuales", nodes: [manualBox] },
     { id: "donchian", label: "Donchian (dry-run)", nodes: [top] },
     { id: "demo", label: "Demo Bybit", nodes: [demoBox] },
+    { id: "intradia", label: "Intradía 30m/1h", nodes: [intraBox] },
     { id: "backtest", label: "Contra backtest", nodes: [cmpBox] },
     { id: "hyp", label: "Hipótesis 1h", nodes: [hypBox] },
   ]));
@@ -58,6 +62,22 @@ export async function mount(root, ctx) {
   async function loadDemo() {
     try { clear(demoBox, renderDemo(await api("/api/paper/demo", null, ctx.signal))); } catch (e) {
       const b = errorBox(e, "la demo de Bybit"); if (b) clear(demoBox, b);
+    }
+  }
+  async function loadIntradia() {
+    try {
+      const lista = await api("/api/paper/intradia", null, ctx.signal);
+      const bots = (lista.bots || []);
+      if (!bots.length) { clear(intraBox, card("Bots intradía", chip("sin configurar", "warn"),
+        el("p", {}, "No hay ninguna temporalidad intradía configurada en este proceso."))); return; }
+      // Cada bot por separado: que uno este caido no puede tapar al otro.
+      const cards = await Promise.all(bots.map((b) =>
+        api("/api/paper/intradia/" + encodeURIComponent(b.clave), null, ctx.signal)
+          .then((d) => renderIntradia(b, d))
+          .catch((e) => errorBox(e, "el bot de " + b.clave) || el("div", {}))));
+      clear(intraBox, intradiaHead(), ...cards);
+    } catch (e) {
+      const b = errorBox(e, "los bots intradía"); if (b) clear(intraBox, b);
     }
   }
   const charts = [];
@@ -88,9 +108,11 @@ export async function mount(root, ctx) {
   }
   ctx.redraw = () => { if (paper) { charts.splice(0).forEach(disposeChart); clear(top, ...renderPaper(paper, f, ctx, charts)); loadCompare(); } };
   let loadHyp = null;
-  await Promise.all([load(), loadDemo(), loadCompare(), mountHypFt(hypBox, ctx).then((f) => { loadHyp = f; })]);
-  ctx.every(30000, () => { load(); loadDemo(); if (loadHyp) loadHyp(); });
-  return { refresh: () => { load(); loadDemo(); loadCompare(); if (loadHyp) loadHyp(); }, unmount: () => charts.forEach(disposeChart) };
+  await Promise.all([load(), loadDemo(), loadIntradia(), loadCompare(),
+                     mountHypFt(hypBox, ctx).then((f) => { loadHyp = f; })]);
+  ctx.every(30000, () => { load(); loadDemo(); loadIntradia(); if (loadHyp) loadHyp(); });
+  return { refresh: () => { load(); loadDemo(); loadIntradia(); loadCompare(); if (loadHyp) loadHyp(); },
+           unmount: () => charts.forEach(disposeChart) };
 }
 
 // ------------------------------------------------------------------ demo de Bybit (ordenes reales, fondos ficticios)
@@ -127,6 +149,74 @@ function renderDemo(d) {
     rows.length ? table([{ label: "Apertura" }, { label: "Par" }, { label: "Dir." }, { label: "Entrada demo / dry-run" },
       { label: "Entrada", cls: "num" }, { label: "Salida", cls: "num" }, { label: "Demora" }, { label: "Resultado demo / dry-run" }], rows)
       : el("p", { class: "muted small" }, "Todavía no hay operaciones emparejadas (la estrategia es de 4h: puede tardar días en entrar)."),
+    el("p", { class: "small muted" }, d.nota || ""));
+}
+
+// ------------------------------------------------------------------ intradia de Bybit (dry-run, horizonte corto)
+
+function intradiaHead() {
+  return el("div", { class: "note" },
+    el("b", {}, "Por qué existen: "),
+    "el bot de 4h usa canales de 20/40/80/160 velas, o sea un horizonte de hasta 26,7 días, así que cierra muy " +
+    "pocas operaciones. Estos dos corren la MISMA regla con los mismos canales contados en velas, pero de 30m y " +
+    "1h: el horizonte baja a 3,3 y 6,7 días y la muestra crece. No son el bot de 4h con otra vela — son " +
+    "estrategias distintas (donchian-intradia-30m-v1 y -1h-v1), pre-registradas y medibles en el laboratorio. ",
+    el("b", {}, "Dry-run: "),
+    "precios reales de Bybit, llenado simulado. No mandan órdenes porque la cuenta demo tiene una sola posición " +
+    "por símbolo y se pisarían el stop y el objetivo con el bot de 4h, que sí opera de verdad y es el control.");
+}
+
+function renderIntradia(meta, d) {
+  const tf = meta.clave;
+  const title = "Bybit " + tf + ": la regla del canal con horizonte de " + (tf === "30m" ? "3,3 días" : "6,7 días");
+  if (!d.configured) {
+    return card(title, chip("sin configurar", "warn"),
+      el("p", {}, "El servicio todavía no corrió, así que no hay base que leer."),
+      el("ol", { class: "small" }, ...(d.setup || []).map((x) => el("li", {}, x))));
+  }
+  const b = d.bot || {}, w = d.wallet || {}, t = d.totals || {};
+  const apiOk = d.source && d.source.api && d.source.api.ok;
+  const cerradas = int(t.closed);
+  const stats = el("div", { class: "stats" },
+    stat("Bot", el("span", { class: "chips" }, chip(tf + " dry-run", "info"),
+      b.state ? chip(b.state === "running" ? "corriendo" : b.state, b.state === "running" ? "ok" : "warn")
+              : chip("API sin respuesta", "warn")),
+      (b.strategy || meta.estrategia || DASH)),
+    stat("Wallet (equity)", isNum(w.equity) ? money(w.equity) : money(w.start + (w.realized || 0)),
+      "inicial " + money(w.start) + (isNum(w.return) ? " · " + signedFrac(w.return, 2) : ""),
+      isNum(w.return) ? (w.return >= 0 ? "ok-t" : "bad-t") : ""),
+    stat("Operaciones", cerradas + " cerradas", int(t.open) + " abiertas" + (apiOk ? "" : " · API sin respuesta")),
+    stat("Aciertos", rateText(t.hit_rate, t.closed), t.ci95 ? "IC 95 % " + ciBar(t.ci95) : "sin muestra"),
+    stat("Operando desde", isNum(b.paper_days) ? num(b.paper_days, 1) + " días" : DASH,
+      b.last_process_ms ? "última vuelta " + when(b.last_process_ms) : "sin vueltas registradas"));
+  // Lo que de verdad hay que mirar en estos dos: si el stop y el objetivo DISPARAN. En 4h con la banda vieja
+  // no disparaba ninguno de los dos, y esa fue la falla que llevo a recalibrar por temporalidad.
+  const razones = Object.entries(d.exit_reasons || {}).sort((x, y) => y[1] - x[1]);
+  const porQueSale = razones.length
+    ? el("div", {},
+        el("p", { class: "small" }, el("b", {}, "Por qué cerró: "),
+          "con esta regla la operación sale SOLO por stop o por objetivo. Si acá apareciera otra cosa, o si " +
+          "las cerradas fueran muchas menos que las abiertas, la banda estaría mal calibrada otra vez."),
+        table([{ label: "Motivo" }, { label: "Operaciones", cls: "num" }],
+          razones.map(([r, n]) => [FT_REASON[r] || r, el("span", { class: "num" }, int(n))])))
+    : el("p", { class: "muted small" },
+        "Todavía no cerró ninguna operación. En " + tf + " debería empezar a cerrar en horas, no en días: si " +
+        "pasan varios días con operaciones abiertas y ninguna cerrada, el stop quedó demasiado ancho.");
+  const rows = (d.closed_trades || []).slice(-15).reverse().map((x) => [
+    when(x.open_ms), pairName(x.symbol),
+    el("span", { class: "small" }, x.enter_tag || DASH),
+    el("span", { class: "num small" }, price(x.open_rate) + " → " + price(x.close_rate)),
+    el("span", { class: "small" }, FT_REASON[x.exit_reason] || x.exit_reason || DASH),
+    el("span", { class: "num" }, isNum(x.close_profit) ? signedFrac(x.close_profit, 2) : DASH),
+    el("span", { class: "num small" }, isNum(x.duration_s) ? dur(x.duration_s) : DASH)]);
+  return card(title, d.source && d.source.read_at ? "leído " + when(d.source.read_at_ms) : null,
+    stats,
+    (d.notes || []).map((n) => el("div", { class: "note warn" }, n)),
+    porQueSale,
+    ftExitsBlock(d.exits),
+    rows.length ? table([{ label: "Apertura" }, { label: "Par" }, { label: "Tag (f del stop)" },
+      { label: "Entrada → salida" }, { label: "Motivo" }, { label: "Resultado", cls: "num" }, { label: "Duró" }], rows)
+      : null,
     el("p", { class: "small muted" }, d.nota || ""));
 }
 

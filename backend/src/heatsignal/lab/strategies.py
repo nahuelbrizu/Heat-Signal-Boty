@@ -1546,6 +1546,49 @@ CATALOG.update({
 
 
 # =====================================================================================================
+# donchian-intradia (2026-12-31): la misma regla de donchian-ensemble-v1 con HORIZONTE MAS CORTO.
+#
+# Pedido del usuario: "que empiece a operar en velas mas pequenas, para tener mas datos para entrenar a
+# nuestros traders". Temporalidades elegidas por el: 30m y 1h.
+#
+# Los canales siguen contados EN VELAS (20/40/80/160), asi que lo que se encoge es el tiempo que miden: el
+# canal largo pasa de 26,7 dias en 4h a 6,7 en 1h y 3,3 en 30m. Por eso da muchas mas senales y por eso NO es
+# donchian-ensemble-v1 con otro parametro: es una estrategia distinta y se pre-registra como tal. La
+# alternativa (multiplicar los canales por la razon de temporalidades) daria el MISMO numero de operaciones
+# con mejor precision de entrada, que no es lo que se pidio.
+#
+# target_vol 0,15 y no 0,20 como donchian-ensemble-v1: es el valor que corre el bot de Freqtrade
+# (DonchianEnsembleV1.TARGET_VOL), y estas dos existen para medir lo que el bot va a hacer de verdad.
+# `bars_per_year` lo deriva la regla de la temporalidad, asi que la volatilidad anualizada sale bien sola.
+#
+# La de 30m lleva timeframe "30min" y no "30m" porque el laboratorio resamplea con pandas, que ya no acepta
+# "m" como minutos (el catalogo viejo usa "15min"/"5min" por lo mismo). Bybit la llama "30m" y asi se llama en
+# Freqtrade y en BANDA_MEDIDA; `sltp._TF` mapea los dos nombres a la misma banda.
+# =====================================================================================================
+
+CATALOG.update({
+    "donchian-intradia-30m-v1": (Spec(
+        "donchian-intradia-30m-v1", "continuacion",
+        "Ensemble de canales Donchian en 30m (canal largo 3,3 dias) con tamano por volatilidad; long.",
+        "30min", "long", "horas", {"timeframe": "30min", "channels": [20, 40, 80, 160], "vol_window": 180,
+                                   "target_vol": 0.15, "max_leverage": 1.0},
+        grid={"target_vol": [0.15, 0.20, 0.30]},
+        source="donchian-ensemble-v1 (Zarattini, Pagani & Barbon 2025, SFI RP 25-80) con el horizonte acortado a "
+               "pedido del usuario el 2026-12-31 para generar mas operaciones; temporalidad elegida por el antes "
+               "de ver resultados."), donchian_ensemble),
+    "donchian-intradia-1h-v1": (Spec(
+        "donchian-intradia-1h-v1", "continuacion",
+        "Ensemble de canales Donchian en 1h (canal largo 6,7 dias) con tamano por volatilidad; long.",
+        "1h", "long", "horas", {"timeframe": "1h", "channels": [20, 40, 80, 160], "vol_window": 180,
+                                "target_vol": 0.15, "max_leverage": 1.0},
+        grid={"target_vol": [0.15, 0.20, 0.30]},
+        source="donchian-ensemble-v1 (Zarattini, Pagani & Barbon 2025, SFI RP 25-80) con el horizonte acortado a "
+               "pedido del usuario el 2026-12-31 para generar mas operaciones; temporalidad elegida por el antes "
+               "de ver resultados."), donchian_ensemble),
+})
+
+
+# =====================================================================================================
 # SL/TP obligatorio (2026-10-26, decisions.md "SL/TP obligatorio: versiones -v2"): cada estrategia del bot de paper
 # tiene una -v2 EN PARALELO con las MISMAS entradas que la v1 y una sola salida: stop 3 ATR(14) (piso 8 %, techo
 # 20 %) u objetivo 2x esa distancia, lo que salte primero, con guardia de liquidacion. Las v1 no cambian (ningun
@@ -1555,7 +1598,7 @@ CATALOG.update({
 
 from . import sltp as _sltp  # noqa: E402
 
-from .exits import SLTP_BASES  # noqa: E402  (una sola lista: la ficha de salidas y el catalogo)
+from .exits import SLTP_BASES, SLTP_BASES_V3  # noqa: E402  (una sola lista: la ficha de salidas y el catalogo)
 
 
 def sltp_id(base_id: str) -> str:
@@ -1630,7 +1673,7 @@ def sltp_id_v3(base_id: str) -> str:
 
 def _sltp_specs_v3() -> dict[str, tuple[Spec, Rule]]:
     out: dict[str, tuple[Spec, Rule]] = {}
-    for base in SLTP_BASES:
+    for base in SLTP_BASES_V3:   # las -v3 incluyen las intradia, que no tienen -v2 (ver SLTP_BASES_INTRADIA)
         b = CATALOG[base][0]
         sid = sltp_id_v3(base)
         tf_atr = _sltp.atr_timeframe(b.timeframe, b.params)
@@ -1657,7 +1700,7 @@ def _sltp_specs_v3() -> dict[str, tuple[Spec, Rule]]:
 
 
 CATALOG.update(_sltp_specs_v3())
-SLTP_V3 = tuple(sltp_id_v3(b) for b in SLTP_BASES)
+SLTP_V3 = tuple(sltp_id_v3(b) for b in SLTP_BASES_V3)
 
 
 # =====================================================================================================

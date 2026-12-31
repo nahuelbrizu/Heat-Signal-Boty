@@ -61,7 +61,14 @@ SL_MIN = 0.08
 SL_MAX = 0.20
 RR = 2.0
 
-TAG_RE = re.compile(r"^dch:([0-9]{3,5})$")
+# 1 a 5 digitos, no 3 a 5: quien decide si un f es plausible es TAG_MIN/TAG_MAX, no la cantidad de digitos.
+# El {3,5} daba por sentado que el stop nunca baja del 1 % (100 bps), cierto con la banda vieja (piso 800 bps) y
+# con la de 4h (piso 360 bps) pero FALSO desde las intradia: en 30m el piso de la banda es 92,5 bps, o sea dos
+# digitos. Se vio en vivo el 2026-12-31 a los 4 minutos de arrancar el bot de 30m: TRX (el simbolo de menos
+# volatilidad, el que se clava en el piso) entro con `dch:92`, el regex no lo reconocio como tag propio y
+# `custom_exit` cerro la operacion a los 16 segundos por "tag invalido". El regex solo contesta "este tag es de
+# esta familia?"; el rango de sanidad contesta "el numero es plausible?". Un test ata los dos.
+TAG_RE = re.compile(r"^dch:([0-9]{1,5})$")
 EXIT_TARGET = "objetivo"
 EXIT_BAD_TAG = "dch_tag_invalido"
 

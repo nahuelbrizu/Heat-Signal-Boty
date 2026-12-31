@@ -31,6 +31,8 @@ WHAT: dict[str, str] = {
     "ingestion": "Ingesta 24/7 de los 4 exchanges, el grafo de análisis y este panel",
     "freqtrade": "Freqtrade paper de donchian-ensemble-v1 (Binance, dinero simulado)",
     "freqtrade-bybitdemo": "La misma estrategia en la demo de Bybit (fondos ficticios)",
+    "freqtrade-bybit30m": "La regla del canal en velas de 30m, horizonte 3,3 dias (dry-run sobre Bybit)",
+    "freqtrade-bybit1h": "La regla del canal en velas de 1h, horizonte 6,7 dias (dry-run sobre Bybit)",
     "freqtrade-hyp": "Freqtrade paper de las hipótesis de 1h del grafo",
     "freqtrade-manual": "Freqtrade paper de tus operaciones manuales",
     "desks": "Mesa de traders autónomos: agentes LLM que operan en paper, con agente de riesgo",

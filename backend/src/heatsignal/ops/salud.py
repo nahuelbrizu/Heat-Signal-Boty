@@ -266,6 +266,10 @@ UNIDADES_POR_DEFECTO = (
     "heatsignal-ingestion.service",
     "heatsignal-freqtrade.service",
     "heatsignal-freqtrade-bybitdemo.service",
+    # Intradia de Bybit en dry-run (2026-12-31): van aca por la misma razon que todo lo demas, el bot de la
+    # demo se murio una vez y nadie se entero por doce dias.
+    "heatsignal-freqtrade-bybit30m.service",
+    "heatsignal-freqtrade-bybit1h.service",
     "heatsignal-freqtrade-hyp.service",
     "heatsignal-freqtrade-manual.service",
     "heatsignal-eval.service",

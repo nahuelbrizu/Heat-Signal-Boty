@@ -1,0 +1,33 @@
+# donchian-intradia-1h-v1 con Freqtrade en Bybit, DRY-RUN: precios reales de Bybit y llenado simulado, cero
+# ordenes. Pedido del usuario el 2026-12-31: velas mas chicas para generar mas muestra con que entrenar a los
+# traders. Canales de 20/40/80/160 VELAS de 1h = horizonte de 6,7 dias contra los 26,7 dias del bot de 4h.
+#
+# Por que dry-run y no la demo de Bybit: la cuenta demo tiene UNA sola posicion por simbolo, asi que con
+# ordenes reales este bot y el de 4h (heatsignal-freqtrade-bybitdemo) se pisarian el TP/SL entre si. El de 4h
+# sigue siendo el control de ejecucion real; estos dos existen para generar operaciones cerradas.
+#
+# Sin claves de Bybit: dry-run solo lee datos publicos. FreqUI/API en 127.0.0.1:8086, con el usuario y la
+# clave en freqtrade/config.bybit1h.secrets.json (fuera de git, lo arma deploy/gen-freqtrade-intradia-secrets.sh).
+# No arranca sin ese archivo (ExecCondition): sin api_server el panel no lo puede leer.
+[Unit]
+Description=HeatSignal Freqtrade Bybit 1h dry-run (donchian-intradia-1h-v1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/nahue/heatsignal/freqtrade
+ExecCondition=/bin/sh -c 'test -s /home/nahue/heatsignal/freqtrade/config.bybit1h.secrets.json'
+ExecStart=/home/nahue/freqtrade/.venv/bin/freqtrade trade \
+  -c /home/nahue/heatsignal/freqtrade/config.bybit1h.json \
+  -c /home/nahue/heatsignal/freqtrade/config.bybit1h.secrets.json \
+  --userdir /home/nahue/heatsignal/freqtrade/user_data \
+  --db-url sqlite:////home/nahue/heatsignal/data/freqtrade_bybit1h.sqlite \
+  --logfile /home/nahue/heatsignal/freqtrade/user_data/logs/freqtrade-bybit1h.log
+Restart=always
+RestartSec=30
+MemoryMax=700M
+Nice=5
+
+[Install]
+WantedBy=default.target

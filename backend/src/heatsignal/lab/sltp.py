@@ -62,7 +62,10 @@ LIQ_BUFFER = 0.5
 PARAMS: dict[str, float] = {"sl_atr": SL_ATR, "atr_n": ATR_N, "sl_min": SL_MIN, "sl_max": SL_MAX, "rr": RR,
                             "mmr": MMR, "liq_buffer": LIQ_BUFFER}
 
-_TF = {"1D": "1D", "1d": "1D", "4h": "4h", "1h": "1h"}
+# 30m entra desde las intradia (donchian-intradia-30m-v1, 2026-12-31): su ATR se calcula sobre SUS velas,
+# no sobre 1h, porque el bot de Freqtrade lo calcula sobre su propio dataframe y la paridad lab<->bot es
+# el punto. Agregarla no movio ningun spec_hash: no habia ninguna estrategia en 30m cuando se agrego.
+_TF = {"1D": "1D", "1d": "1D", "4h": "4h", "1h": "1h", "30min": "30m", "30m": "30m"}
 
 # ---- banda de stop POR TEMPORALIDAD (recalibrada el 2026-12-30) -------------------------------------------
 # La banda [8 %, 20 %] de arriba se eligio en 2026-10-26 sin medir, y resulta estar bien calibrada SOLO para

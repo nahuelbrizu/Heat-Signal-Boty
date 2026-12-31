@@ -81,11 +81,28 @@ MANUAL_OK_EXITS = {"force_exit", "emergency_exit", "liquidation", "stop_loss", "
                    MANUAL_EXIT_STOP, MANUAL_EXIT_TAKE}
 
 
-def donchian_target(df: pd.DataFrame) -> pd.Series:
-    """Objetivo de posicion (0..1) por vela, decidido al CIERRE de esa vela (Freqtrade ejecuta en la siguiente)."""
+def barras_por_ano(timeframe: str) -> float:
+    """Cuantas velas de `timeframe` entran en un ano. Identico a como lo calcula el laboratorio
+    (`heatsignal.lab.strategies.donchian_ensemble`: `pd.Timedelta("365D") / pd.Timedelta(timeframe)`).
+
+    Existe porque BARS_PER_YEAR es un literal de 4h y la misma regla corriendo en otra temporalidad necesita
+    el suyo: con el numero equivocado la volatilidad anualizada sale mal por sqrt(razon) y el dimensionado por
+    volatilidad deja de dimensionar (a 30m con el valor de 4h, `scale` se clava en MAX_LEVERAGE siempre).
+    """
+    return pd.Timedelta("365D") / pd.Timedelta(timeframe)
+
+
+def donchian_target(df: pd.DataFrame, channels: tuple[int, ...] = CHANNELS, vol_window: int = VOL_WINDOW,
+                    target_vol: float = TARGET_VOL, max_leverage: float = MAX_LEVERAGE,
+                    bars_per_year: float = BARS_PER_YEAR) -> pd.Series:
+    """Objetivo de posicion (0..1) por vela, decidido al CIERRE de esa vela (Freqtrade ejecuta en la siguiente).
+
+    Los parametros existen para que la misma regla corra en otra temporalidad (ver DonchianIntradiaV1); los
+    valores por defecto son los de la v1 en 4h, asi que llamarla sin argumentos da exactamente lo de siempre.
+    """
     close, high, low = df["close"].to_numpy(), df["high"], df["low"]
     states = []
-    for n in CHANNELS:
+    for n in channels:
         upper = high.shift(1).rolling(n, min_periods=n).max().to_numpy()
         lower = low.shift(1).rolling(max(2, n // 2), min_periods=max(2, n // 2)).min().to_numpy()
         st = np.zeros(len(df))
@@ -98,8 +115,8 @@ def donchian_target(df: pd.DataFrame) -> pd.Series:
             st[i] = 1.0 if on else 0.0
         states.append(st)
     raw = pd.Series(np.mean(states, axis=0), index=df.index)
-    vol = np.log(df["close"] / df["close"].shift(1)).rolling(VOL_WINDOW, min_periods=VOL_WINDOW).std() * np.sqrt(BARS_PER_YEAR)
-    scale = (TARGET_VOL / vol).clip(upper=MAX_LEVERAGE)
+    vol = np.log(df["close"] / df["close"].shift(1)).rolling(vol_window, min_periods=vol_window).std() * np.sqrt(bars_per_year)
+    scale = (target_vol / vol).clip(upper=max_leverage)
     return (raw * scale).fillna(0.0)
 
 
@@ -116,8 +133,13 @@ class DonchianEnsembleV1(IStrategy):
     process_only_new_candles = True
     startup_candle_count = 400  # 160 velas de canal + 180 de volatilidad + margen
 
+    def _target(self, dataframe: pd.DataFrame) -> pd.Series:
+        """Objetivo de posicion de esta version. Un solo punto de extension: una version en otra temporalidad
+        sobrescribe esto y hereda sin tocar nada mas (la v2 le agrega el ATR encima de este mismo valor)."""
+        return donchian_target(dataframe)
+
     def populate_indicators(self, dataframe: pd.DataFrame, metadata: dict) -> pd.DataFrame:
-        dataframe["target"] = donchian_target(dataframe)
+        dataframe["target"] = self._target(dataframe)
         return dataframe
 
     def populate_entry_trend(self, dataframe: pd.DataFrame, metadata: dict) -> pd.DataFrame:

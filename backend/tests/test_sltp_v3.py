@@ -16,11 +16,18 @@ from __future__ import annotations
 import pytest
 
 from heatsignal.lab import sltp
-from heatsignal.lab.strategies import CATALOG, SLTP_BASES, SLTP_V2, SLTP_V3, sltp_id, sltp_id_v3
+from heatsignal.lab.strategies import (CATALOG, SLTP_BASES, SLTP_BASES_V3, SLTP_V2, SLTP_V3, sltp_id,
+                                       sltp_id_v3)
 
 
 def test_there_is_one_v3_per_base_and_the_ids_are_sane() -> None:
-    assert len(SLTP_V3) == len(SLTP_BASES) == len(SLTP_V2)
+    # Hay una -v3 por base de SLTP_BASES_V3, que son las de SLTP_BASES mas las intradia. Las intradia nacen
+    # sin -v2 a proposito (su banda seria 4,6 veces el movimiento tipico de la vela), asi que hay mas -v3 que
+    # -v2 y la diferencia es exactamente esa lista.
+    from heatsignal.lab.exits import SLTP_BASES_INTRADIA
+
+    assert len(SLTP_V3) == len(SLTP_BASES_V3) == len(SLTP_V2) + len(SLTP_BASES_INTRADIA)
+    assert set(SLTP_BASES_V3) == set(SLTP_BASES) | set(SLTP_BASES_INTRADIA)
     assert all(sid.endswith("-v3") and sid in CATALOG for sid in SLTP_V3)
     assert not set(SLTP_V3) & set(SLTP_V2), "la -v3 no puede pisar a la -v2"
     with pytest.raises(ValueError):
@@ -109,11 +116,17 @@ def test_the_list_of_1h_bases_is_not_hand_maintained_drift() -> None:
     `atr_timeframe`, o la ficha describiria una banda distinta de la que usa la estrategia."""
     from heatsignal.lab import exits
 
-    real = {b for b in SLTP_BASES
+    real = {b for b in SLTP_BASES_V3
             if sltp.atr_timeframe(CATALOG[b][0].timeframe, CATALOG[b][0].params) == "1h"}
     assert exits.ATR_1H_V3 == real
+    # Idem la de 30m. La intradia de 30m calcula su ATR sobre SUS velas y no sobre 1h (sltp._TF): si alguien
+    # sacara "30min" de ese mapeo, la banda se abriria de [0,93 %, 2,94 %] a [1,43 %, 4,10 %] en silencio.
+    real_30 = {b for b in SLTP_BASES_V3
+               if sltp.atr_timeframe(CATALOG[b][0].timeframe, CATALOG[b][0].params) == "30m"}
+    assert exits.ATR_30M_V3 == real_30
     # Y el resto cae en 1D: si apareciera una base de 4h, la tabla de la ficha se quedaria corta.
-    otras = {sltp.atr_timeframe(CATALOG[b][0].timeframe, CATALOG[b][0].params) for b in SLTP_BASES} - {"1h"}
+    otras = {sltp.atr_timeframe(CATALOG[b][0].timeframe, CATALOG[b][0].params)
+             for b in SLTP_BASES_V3} - {"1h", "30m"}
     assert otras <= set(exits.BANDA_V3), f"temporalidades sin banda en la ficha: {otras - set(exits.BANDA_V3)}"
 
 

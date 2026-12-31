@@ -41,14 +41,21 @@ def available_1m(klines: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+# Los exchanges (y Freqtrade, y BANDA_MEDIDA en lab/sltp.py) llaman "30m" a media hora; pandas ya no acepta
+# "m" como minutos en una frecuencia y pide "30min" ("m" quedo reservado para fin de mes). Se traduce aca, que
+# es el unico lugar del laboratorio que le pasa el nombre a pandas, para que el resto del codigo pueda usar el
+# nombre del exchange sin pensarlo. `pd.Timedelta` si entiende los dos, por eso solo se toca el `resample`.
+_PANDAS_FREQ = {"1m": "1min", "3m": "3min", "5m": "5min", "15m": "15min", "30m": "30min", "45m": "45min"}
+
+
 def resample_bars(klines: pd.DataFrame, rule: str) -> pd.DataFrame:
-    """Agrega velas 1m (indice = apertura) a `rule` ('5min', '15min', '1h', '4h', '1D').
+    """Agrega velas 1m (indice = apertura) a `rule` ('5min'/'5m', '15min', '30m', '1h', '4h', '1D').
 
     Indice del resultado = CIERRE del bloque (cuando se conoce). Bloques incompletos (faltan velas 1m)
     se descartan: una vela de 1h hecha con 50 minutos no es la vela real.
     """
     cols = {c: f for c, f in OHLCV_AGG.items() if c in klines.columns}
-    grouped = klines.resample(rule, label="right", closed="left")
+    grouped = klines.resample(_PANDAS_FREQ.get(rule, rule), label="right", closed="left")
     bars = grouped.agg(cols)
     n = grouped["close"].count()
     expected = int(pd.Timedelta(rule) / ONE_MIN)

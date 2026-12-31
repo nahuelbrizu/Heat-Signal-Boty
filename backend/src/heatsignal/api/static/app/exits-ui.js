@@ -9,6 +9,9 @@ const MOTIVO_COLOR = { stop: "var(--bad)", objetivo: "var(--ok)", tiempo: "var(-
 const MOTIVO_KIND = { stop: "bad", objetivo: "ok", tiempo: "info", senal: "", rebalanceo: "" };
 export const FT_REASON = { exit_signal: "señal", stop_loss: "stop", stoploss_on_exchange: "stop (exchange)", trailing_stop_loss: "stop móvil",
   roi: "objetivo (ROI)", hyp_due: "tiempo (vencimiento)", hyp_tag_invalido: "tag inválido", force_exit: "cierre forzado",
+  // Los dos que emite la familia Donchian con SL/TP (custom_exit en DonchianEnsembleV2): sin esto el panel
+  // mostraba "dch_tag_invalido" crudo. "objetivo" es el cierre normal por take profit.
+  objetivo: "objetivo", dch_tag_invalido: "tag inválido (dch)",
   liquidation: "liquidación", emergency_exit: "salida de emergencia" };
 
 /** Chip con el motivo de un cierre (stop, objetivo, tiempo, senal, rebalanceo). */

@@ -61,6 +61,21 @@ Migrado de la PC (WSL) a una Mac Intel (macOS 12.6, i7 4 núcleos, 16 GB) con `d
 - **Demo de Bybit (2026-11-20, armada, falta la clave)**: `heatsignal-freqtrade-bybitdemo` (deshabilitado hasta que
   el usuario pegue la clave demo en `freqtrade/config.bybitdemo.secrets.json`; ExecCondition lo frena con el marcador
   PEGAR_) corre donchian-ensemble-v1 en la demo de Bybit, API :8083. Panel Paper trading -> "Demo de Bybit".
+- **Intradia de Bybit (2026-12-31)**: `heatsignal-freqtrade-bybit30m` (API :8085) y `heatsignal-freqtrade-bybit1h`
+  (API :8086) corren `donchian-intradia-30m-v1` y `-1h-v1`: la MISMA regla del canal que el bot de 4h pero con los
+  canales contados en velas de 30m/1h, o sea horizonte de 3,3 y 6,7 dias en vez de 26,7. Pedido del usuario: mas
+  muestra con que entrenar a los traders. **En dry-run**, no en la demo: la cuenta demo tiene UNA posicion por
+  simbolo y con ordenes reales se pisarian el TP/SL con el bot de 4h (`tpslMode: Full` aplica a la posicion
+  entera). El de 4h queda como control de ejecucion real. Sin claves de Bybit (dry-run lee datos publicos); el
+  usuario y la clave de FreqUI los arma `deploy/gen-freqtrade-intradia-secrets.sh`. Banda del stop por
+  temporalidad: 30m [0,93 %, 2,94 %], 1h [1,43 %, 4,10 %]. Panel Paper trading -> "Intradia 30m/1h".
+  Pendiente: medirlas en el laboratorio (estan en el catalogo como `-v3`, `backtestable=True`).
+  **Bug encontrado y arreglado el mismo dia**: `TAG_RE` en `DonchianEnsembleV2.py` pedia 3 a 5 digitos, o sea
+  que daba por sentado un stop de 1 % o mas. En 30m el piso de la banda son 92,5 bps (dos digitos): TRX, el
+  simbolo de menos volatilidad, entro con `dch:92`, el regex no lo reconocio como tag propio y `custom_exit`
+  cerro la operacion a los 16 segundos por "tag invalido". Pasado a `{1,5}`: quien decide si el numero es
+  plausible es TAG_MIN/TAG_MAX, no la cantidad de digitos. `test_donchian_intradia.py` ata ahora el regex a
+  todas las bandas medidas. En 1h no se habria visto nunca: su piso son 143 bps, tres digitos.
 - **Alertas de oportunidad (2026-11-21, fase 3)**: timer `heatsignal-alerts` cada 5 min -> `data/alerts.sqlite`;
   panel "Oportunidades" (mandar a la demo / descartar / automatico por estrategia). Ejecutor (fase 4) en una cuenta
   demo de Bybit APARTE: falta que el usuario cree la subcuenta y pegue la clave en

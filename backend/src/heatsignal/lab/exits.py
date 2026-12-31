@@ -63,6 +63,22 @@ EXITS: dict[str, dict[str, Any]] = {
         "nota": "Sin stop ni objetivo: sale por canal (igual que Freqtrade, stoploss −0,99).",
         "cierre": "senal", "giro": "senal",
     },
+    "donchian-intradia-30m-v1": {
+        "stop": None, "take_profit": None, "tiempo": None,
+        "otra": {"tipo": "canal", "detalle": "cada canal N (20/40/80/160 velas de 30m, o sea de 10 h a 3,3 días) se apaga "
+                 "cuando el close cae bajo el mínimo de las N/2 velas anteriores; la posición es el promedio de los 4 "
+                 "canales y se ajusta por volatilidad en cada vela", "param": "channels"},
+        "nota": "Sin stop ni objetivo: sale por canal. La que opera en el bot es la -v3, que sí los tiene.",
+        "cierre": "senal", "giro": "senal",
+    },
+    "donchian-intradia-1h-v1": {
+        "stop": None, "take_profit": None, "tiempo": None,
+        "otra": {"tipo": "canal", "detalle": "cada canal N (20/40/80/160 velas de 1h, o sea de 20 h a 6,7 días) se apaga "
+                 "cuando el close cae bajo el mínimo de las N/2 velas anteriores; la posición es el promedio de los 4 "
+                 "canales y se ajusta por volatilidad en cada vela", "param": "channels"},
+        "nota": "Sin stop ni objetivo: sale por canal. La que opera en el bot es la -v3, que sí los tiene.",
+        "cierre": "senal", "giro": "senal",
+    },
     "flujo-apertura-hora-v1": {
         "stop": None, "take_profit": None, "tiempo": _t(4, "h", "hold_hours"), "otra": None,
         "nota": "Sin stop ni objetivo: cierra a las 4 h.", "cierre": "tiempo", "giro": "tiempo",
@@ -301,10 +317,24 @@ SLTP_BASES = (
     "l6-tsmom-l28-fijo-ambos-v1", "l6-tsmom-l28-fijo-long-v1", "l6-tsmom-l28-vol-ambos-v1", "l6-tsmom-l28-vol-long-v1",
     "l6-tsmom-l7-fijo-long-v1", "l6-tsmom-l7-vol-long-v1",
 )
+# Intradia (2026-12-31): la regla del canal con horizonte corto, para el bot demo de Bybit en 30m y 1h.
+#
+# Van en una lista aparte y NO en SLTP_BASES porque esa lista hace triple tarea: ademas de armar las fichas y
+# el catalogo, es la lista de estrategias que SIGUE EL PAPERBOT (test_sltp.py la compara con `paperbot`).
+# Estas dos no son del paperbot: son del bot de Freqtrade en la demo de Bybit.
+#
+# Y nacen SOLO con -v3, sin -v2: la banda de las -v2 es [8 %, 20 %] y en 30m el movimiento tipico de la vela
+# es 1,74 %, o sea que el stop quedaria 4,6 veces mas ancho que el movimiento y la operacion no cerraria
+# nunca. Eso ya se midio en las -v2 existentes (1 a 14 operaciones cerradas en 40 dias contra 18 a 123 de sus
+# v1); pre-registrar otras dos sabiendo el resultado no agrega evidencia, agrega ruido.
+SLTP_BASES_INTRADIA = ("donchian-intradia-30m-v1", "donchian-intradia-1h-v1")
+SLTP_BASES_V3 = SLTP_BASES + SLTP_BASES_INTRADIA
 SLTP_LIQUIDACION = ("el stop queda siempre a ≤ 50 % de la distancia entre la entrada y la liquidación (margen aislado, "
                     "mmr supuesto 2 %); si el tamaño no lo permite se achica, y si igual no cumple no se opera")
-for _b in SLTP_BASES:
-    EXITS[_b[:-3] + "-v2"] = {
+def _ficha_v2(_b: str) -> dict[str, Any]:
+    """Ficha de salidas de la -v2 de `_b`. Es funcion y no un literal dentro del for porque las -v3 la usan de
+    base, y las intradia tienen -v3 sin tener -v2 (ver SLTP_BASES_INTRADIA)."""
+    return {
         "stop": {"tipo": "atr", "valor": 3.0, "param": "sl_atr",
                  "base": "precio de entrada − 3 ATR(14) de la temporalidad de la base, con piso 8 % y techo 20 % del precio",
                  **_ATR_1M},
@@ -317,6 +347,8 @@ for _b in SLTP_BASES:
     }
 
 
+for _b in SLTP_BASES:
+    EXITS[_b[:-3] + "-v2"] = _ficha_v2(_b)
 
 
 # -v3 (2026-12-30): la misma regla con la banda del stop CALIBRADA por temporalidad. La banda [8 %, 20 %] de las
@@ -329,15 +361,18 @@ for _b in SLTP_BASES:
 #
 # Los numeros van como literales porque este modulo NO puede importar pandas ni numpy (lo carga el panel y hay
 # un test que lo bloquea), y `lab/sltp.py` los trae. `test_sltp_v3.py` ata los dos lados: si se separan, falla.
-BANDA_V3 = {"1h": (0.01433, 0.04100), "1D": (0.10367, 0.21895)}
+BANDA_V3 = {"30m": (0.00925, 0.02938), "1h": (0.01433, 0.04100), "1D": (0.10367, 0.21895)}
 # Bases cuyo ATR es de 1h; el resto usa el de 1D. Sale de `sltp.atr_timeframe` y un test lo verifica.
 ATR_1H_V3 = frozenset({"tsmom-diario-v1", "low-vol-xs-v1", "pares-eth-btc-v1", "rango-reversion-v1",
-                       "reversion-xs-1h-v1", "funding-prepago-v1"})
+                       "reversion-xs-1h-v1", "funding-prepago-v1", "donchian-intradia-1h-v1"})
+# La unica base en 30m: su ATR se calcula sobre sus propias velas, no sobre 1h (ver el comentario de `_TF` en
+# sltp.py). Mismo test que ATR_1H_V3 lo verifica contra `sltp.atr_timeframe`.
+ATR_30M_V3 = frozenset({"donchian-intradia-30m-v1"})
 
-for _b in SLTP_BASES:
-    _tf = "1h" if _b in ATR_1H_V3 else "1D"
+for _b in SLTP_BASES_V3:
+    _tf = "30m" if _b in ATR_30M_V3 else ("1h" if _b in ATR_1H_V3 else "1D")
     _lo, _hi = BANDA_V3[_tf]
-    _v2 = EXITS[_b[:-3] + "-v2"]
+    _v2 = _ficha_v2(_b)
     EXITS[_b[:-3] + "-v3"] = {
         **_v2,
         "stop": {**_v2["stop"],
@@ -390,6 +425,25 @@ FREQTRADE_EXITS: dict[str, dict[str, Any]] = {
                 "+16 %, inalcanzable en 4h, mientras el −8 % se tocaba fácil: asimetría perdedora de "
                 "calibración, no de estrategia. Banda nueva = (p10, p90) medidos = [3,60 %, 8,36 %]. Todo lo "
                 "demás es idéntico a la v2.",
+    },
+    "Donchian30mV1": {
+        "strategy_id": "donchian-intradia-30m-v1", "stoploss": -0.02938, "minimal_roi": {"0": 100},
+        "trailing_stop": False,
+        "nota": "La misma regla de la v2/v3 pero con HORIZONTE MÁS CORTO: los canales siguen siendo 20/40/80/160 "
+                "VELAS, así que en 30m el canal largo mide 3,3 días en vez de los 26,7 de 4h. No es la v3 con otra "
+                "vela: da muchas más operaciones y es una estrategia distinta, por eso se pre-registra aparte. "
+                "Banda del stop = (p10, p90) medidos en 30m = [0,93 %, 2,94 %]; el movimiento típico de la vela "
+                "(1,74 %) es 12,4× el costo de ida y vuelta. Además corrige las barras por año, que en la v1 son "
+                "un literal de 4h: con ese valor en 30m la volatilidad sale subestimada 2,83× y el dimensionado "
+                "por volatilidad se clava en el tope.",
+    },
+    "Donchian1hV1": {
+        "strategy_id": "donchian-intradia-1h-v1", "stoploss": -0.04100, "minimal_roi": {"0": 100},
+        "trailing_stop": False,
+        "nota": "Igual que donchian-intradia-30m-v1 pero en velas de 1h: canal corto 20 h, canal largo 6,7 días, "
+                "volatilidad sobre 7,5 días. Banda del stop = (p10, p90) medidos en 1h = [1,43 %, 4,10 %]; el "
+                "movimiento típico de la vela (2,54 %) es 18,1× el costo de ida y vuelta, el margen más holgado "
+                "de las dos intradía.",
     },
     "HypothesisBridgeV1": {
         "strategy_id": None, "stoploss": -0.20, "minimal_roi": {"0": 100.0}, "trailing_stop": False,

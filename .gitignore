@@ -7,6 +7,10 @@ __pycache__/
 .claude/worktrees/
 data/
 *.sqlite
+# TODO secreto de Freqtrade, presente y futuro. Antes estaban listados uno por uno y los de los bots intradia
+# (config.bybit30m/1h.secrets.json, 2026-12-31) quedaron afuera: un archivo con la clave de FreqUI adentro a un
+# `git add -A` de distancia. Las lineas explicitas de mas abajo quedan por claridad, pero ya no hacen falta.
+freqtrade/*.secrets.json
 freqtrade/config.secrets.json
 freqtrade/user_data/*.sqlite*
 freqtrade/user_data/logs/
@@ -22,3 +26,6 @@ freqtrade/config.manual.secrets.json
 freqtrade/user_data_manual/*
 !freqtrade/user_data_manual/strategies/
 freqtrade/user_data_manual/strategies/__pycache__/
+
+# Grafo del proyecto (graphify): se regenera con `graphify update .`, 28 MB, no va a git
+graphify-out/
